@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 	"uuid"
@@ -15,6 +17,19 @@ import (
 
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 )
+
+// TestMain lets the test binary also be the real program, so tests can start it
+// as a separate process and kill it. The variable is set only by startProcess.
+func TestMain(m *testing.M) {
+	if command := os.Getenv(runAsVariable); command != "" {
+		if err := run(context.Background(), []string{command}, os.Getenv, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestRunExplainsItsCommands(t *testing.T) {
 	for _, args := range [][]string{nil, {"unknown"}, {"api", "extra"}} {

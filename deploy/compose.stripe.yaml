@@ -1,0 +1,39 @@
+# Added to compose.yaml by `make up-stripe`. Payments then go to the Stripe
+# sandbox instead of fakepay. The keys come from .env in the top folder.
+x-stripe: &stripe
+  environment:
+    STRIPE_API_BASE: "" # empty means Stripe itself
+    STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?is missing in .env}
+    # `make up-stripe` asks the Stripe CLI for it.
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?is missing, start with make up-stripe}
+
+services:
+  api: *stripe
+  worker: *stripe
+
+  # Its own data, because fakepay's payments don't exist at Stripe.
+  postgres:
+    volumes: ["postgres-stripe-data:/var/lib/postgresql"]
+
+  web:
+    build:
+      args:
+        VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:?is missing in .env}
+
+  # Stripe can't reach localhost. This connects to Stripe and passes its
+  # webhooks on.
+  stripe:
+    image: stripe/stripe-cli:${STRIPE_CLI_VERSION:?is missing, start with make up-stripe}
+    command:
+      - listen
+      - --latest # the API version that stripe-go checks for
+      - --events=payment_intent.amount_capturable_updated,payment_intent.succeeded
+      - --forward-to=http://api:8080/webhooks/stripe
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY}
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  postgres-stripe-data:

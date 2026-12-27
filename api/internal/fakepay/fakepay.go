@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +55,7 @@ type Intent struct {
 
 const (
 	requiresPaymentMethod = string(stripe.PaymentIntentStatusRequiresPaymentMethod)
+	requiresAction        = string(stripe.PaymentIntentStatusRequiresAction)
 	requiresCapture       = string(stripe.PaymentIntentStatusRequiresCapture)
 	succeeded             = string(stripe.PaymentIntentStatusSucceeded)
 	canceled              = string(stripe.PaymentIntentStatusCanceled)
@@ -69,6 +72,19 @@ const (
 	// LostAnswer does the work and then drops the connection.
 	LostAnswer
 )
+
+// Moment says when Interrupt strikes.
+type Moment int
+
+const (
+	Before Moment = iota // the request never arrives
+	After                // the work is done, but nobody hears the answer
+)
+
+type interruption struct {
+	when Moment
+	f    func()
+}
 
 type answer struct {
 	status int
@@ -89,8 +105,10 @@ type Server struct {
 
 	mu      sync.Mutex // guards everything below
 	intents map[string]*Intent
+	order   []*Intent // oldest first
 	keys    map[string]*stored
 	faults  map[string]Fault
+	cuts    map[string]interruption
 }
 
 func New(cfg Config) *Server {
@@ -100,9 +118,11 @@ func New(cfg Config) *Server {
 	s := &Server{
 		cfg: cfg, mux: http.NewServeMux(),
 		intents: map[string]*Intent{}, keys: map[string]*stored{}, faults: map[string]Fault{},
+		cuts: map[string]interruption{},
 	}
 	s.mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	s.handle("POST /v1/payment_intents", "create", s.create)
+	s.handle("GET /v1/payment_intents", "list", s.list)
 	s.handle("GET /v1/payment_intents/{id}", "get", s.withIntent(func(pi *Intent, _ *http.Request) (int, any) {
 		return http.StatusOK, pi
 	}))
@@ -115,8 +135,8 @@ func New(cfg Config) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
-// Break makes an operation (create, get, confirm, capture, cancel or refund)
-// fail in the given way until Fix is called.
+// Break makes an operation (create, get, list, confirm, capture, cancel or
+// refund) fail in the given way until Fix is called.
 func (s *Server) Break(operation string, f Fault) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -127,6 +147,14 @@ func (s *Server) Fix(operation string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.faults, operation)
+}
+
+// Interrupt runs f during the next request for an operation and then drops the
+// connection. Tests use it to kill a process at an exact step.
+func (s *Server) Interrupt(operation string, when Moment, f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cuts[operation] = interruption{when, f}
 }
 
 // Intent returns a copy of a PaymentIntent, or an empty one if there is none.
@@ -187,6 +215,8 @@ type operation func(r *http.Request) (int, any)
 // faults.
 func (s *Server) handle(pattern, name string, op operation) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		// The web app calls from another origin, as it does with Stripe.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if err := r.ParseForm(); err != nil {
 			write(w, encode(invalidRequest("", "The form could not be read.")))
 			return
@@ -202,6 +232,13 @@ func (s *Server) handle(pattern, name string, op operation) {
 		}
 		request := r.URL.Path + "?" + r.Form.Encode()
 		s.mu.Lock()
+		cut, interrupted := s.cuts[name]
+		delete(s.cuts, name)
+		if interrupted && cut.when == Before {
+			s.mu.Unlock()
+			cut.f()
+			panic(http.ErrAbortHandler) // net/http's way to drop a connection
+		}
 		first := s.keys[key]
 		if key != "" && first == nil {
 			s.keys[key] = &stored{request: request}
@@ -221,8 +258,11 @@ func (s *Server) handle(pattern, name string, op operation) {
 			s.keys[key].answer = &a
 		}
 		s.mu.Unlock()
-		if fault == LostAnswer {
-			panic(http.ErrAbortHandler) // net/http's way to drop a connection
+		if interrupted {
+			cut.f()
+		}
+		if fault == LostAnswer || interrupted {
+			panic(http.ErrAbortHandler)
 		}
 		write(w, a)
 	})
@@ -287,7 +327,48 @@ func (s *Server) create(r *http.Request) (int, any) {
 		Metadata: metadata, Status: requiresPaymentMethod,
 	}
 	s.intents[id] = pi
+	s.order = append(s.order, pi)
 	return http.StatusOK, pi
+}
+
+// list answers newest first, in pages, as Stripe does.
+func (s *Server) list(r *http.Request) (int, any) {
+	number := func(name string, otherwise int64) int64 {
+		if n, err := strconv.ParseInt(r.Form.Get(name), 10, 64); err == nil {
+			return n
+		}
+		return otherwise
+	}
+	oldest, limit := number("created[gte]", 0), number("limit", 10)
+
+	// The charge is part of the answer only because the audit asks for it.
+	type listed struct {
+		*Intent
+		LatestCharge any `json:"latest_charge"`
+	}
+	page, more := []listed{}, false
+	after := r.Form.Get("starting_after")
+	for _, pi := range slices.Backward(s.order) {
+		if after != "" { // skip to the end of the page before
+			if pi.ID == after {
+				after = ""
+			}
+			continue
+		}
+		if pi.Created < oldest {
+			continue
+		}
+		if int64(len(page)) == limit {
+			more = true
+			break
+		}
+		entry := listed{Intent: pi}
+		if pi.Status == succeeded {
+			entry.LatestCharge = map[string]any{"id": "ch_" + pi.ID, "object": "charge", "refunded": pi.Refunded}
+		}
+		page = append(page, entry)
+	}
+	return http.StatusOK, map[string]any{"object": "list", "url": "/v1/payment_intents", "has_more": more, "data": page}
 }
 
 // withIntent finds the PaymentIntent that the URL names.
@@ -306,12 +387,18 @@ func (s *Server) confirm(pi *Intent, r *http.Request) (int, any) {
 }
 
 func (s *Server) pay(pi *Intent, card string) (int, any) {
-	if pi.Status != requiresPaymentMethod {
+	if pi.Status != requiresPaymentMethod && pi.Status != requiresAction {
 		return unexpectedState(pi)
+	}
+	if strings.HasSuffix(card, "authenticationRequired") {
+		// The shopper would now have to approve it at their bank. That never
+		// happens here, but another card can be used.
+		pi.Status = requiresAction
+		return http.StatusOK, pi
 	}
 	if strings.HasSuffix(card, "chargeDeclined") || mathrand.Float64() < s.cfg.DeclineRate {
 		s.send(stripe.EventTypePaymentIntentPaymentFailed, pi)
-		return http.StatusPaymentRequired, stripeError("card_error", "card_declined", "Your card was declined.")
+		return http.StatusPaymentRequired, withPaymentIntent(stripeError("card_error", "card_declined", "Your card was declined."), pi)
 	}
 	pi.Status, pi.AmountCapturable = requiresCapture, pi.Amount
 	s.send(stripe.EventTypePaymentIntentAmountCapturableUpdated, pi)
@@ -328,7 +415,7 @@ func (s *Server) capture(pi *Intent, _ *http.Request) (int, any) {
 }
 
 func (s *Server) cancel(pi *Intent, _ *http.Request) (int, any) {
-	if pi.Status != requiresPaymentMethod && pi.Status != requiresCapture {
+	if pi.Status == succeeded || pi.Status == canceled {
 		return unexpectedState(pi)
 	}
 	pi.Status, pi.AmountCapturable = canceled, 0
@@ -405,12 +492,20 @@ func stripeError(errorType, code, message string) map[string]any {
 	return map[string]any{"error": e}
 }
 
-func invalidRequest(code, message string) (int, any) {
+func invalidRequest(code, message string) (int, map[string]any) {
 	return http.StatusBadRequest, stripeError("invalid_request_error", code, message)
 }
 
 func unexpectedState(pi *Intent) (int, any) {
-	return invalidRequest("payment_intent_unexpected_state", "This PaymentIntent has the status "+pi.Status+".")
+	status, body := invalidRequest("payment_intent_unexpected_state", "This PaymentIntent has the status "+pi.Status+".")
+	return status, withPaymentIntent(body, pi)
+}
+
+// withPaymentIntent adds what Stripe adds to some errors. It has the client
+// secret in it, so tests can notice when such an error is logged.
+func withPaymentIntent(body map[string]any, pi *Intent) map[string]any {
+	body["error"].(map[string]any)["payment_intent"] = pi
+	return body
 }
 
 func encode(status int, body any) answer {

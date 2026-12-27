@@ -4,6 +4,8 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Public by design. Empty means payments go to fakepay.
+ARG VITE_STRIPE_PUBLISHABLE_KEY=
 RUN npm run build
 
 # deploy/compose.yaml mounts the nginx configuration.

@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a seat map in the browser, where you sign in with an email, hold seats against a timer and release them. The payment core also works through the API, against a stand-in for Stripe. The card form and real Stripe sandbox payments come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. The first load test comes next, and then the waiting room. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -15,6 +15,14 @@ make up seed
 Then open <http://localhost:8080/events/00000000-0000-4000-8000-000000000001>. Open it in a second browser too, and hold a seat in one of them.
 
 Sign-in asks for an email and nothing else, so **anyone can sign in as anyone**. That is fine for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
+
+Payments go to `fakepay`, a small stand-in for Stripe, so you need no Stripe account. To pay in the real Stripe sandbox:
+
+1. Copy `.env.example` to `.env` and put in the two [sandbox keys](https://dashboard.stripe.com/test/apikeys), `STRIPE_SECRET_KEY` and `VITE_STRIPE_PUBLISHABLE_KEY`.
+2. Run `make up-stripe seed`. It also runs the Stripe CLI in Docker, which passes the webhooks on.
+3. Pay with card 4242 4242 4242 4242, any future date and any CVC. The payment shows up as succeeded in the [Stripe dashboard](https://dashboard.stripe.com/test/payments).
+
+`make up` switches back. Each keeps its own data.
 
 `make down` stops everything. Run `make` to see the other commands.
 
@@ -30,9 +38,11 @@ make lint
 
 `make test-holds` is the proof that a seat never has two owners. It lets 500 users ask for the same seat at once, then has 300 users hold, buy, cancel and abandon seats for 20 seconds. The same load also runs against a version that is broken on purpose, and must catch it overselling.
 
-`make test-payments` is the proof that one purchase gives one booking and one charge. It delivers Stripe's webhooks twice, out of order or never, makes Stripe fail at each step, and lets the hold end at the worst moment. It uses `fakepay`, a small server that speaks the part of Stripe's API that SeatGate needs, so it needs no Stripe account.
+`make test-payments` is the proof that one purchase gives one booking and one charge. It delivers Stripe's webhooks twice, out of order or never, makes Stripe fail at each step, and lets the hold end at the worst moment. `make test-crash` goes further and kills the api and the worker at every step of a payment, then starts new ones and checks the same.
 
-`make test-browser` also buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
+Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to the real Stripe sandbox and expects the same answers.
+
+`make test-browser` buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 

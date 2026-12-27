@@ -59,7 +59,7 @@ func (s *Service) step(ctx context.Context, p store.Payment) error {
 	case statusCancelPending:
 		return s.finishCancel(ctx, p)
 	case statusRefundPending:
-		if err := s.stripe.refund(ctx, p); err != nil {
+		if err := s.stripe.refund(ctx, *p.ProviderRef, idempotencyKey("refund", p)); err != nil {
 			return err
 		}
 		_, err := s.queries.MarkRefunded(ctx, p.ID)

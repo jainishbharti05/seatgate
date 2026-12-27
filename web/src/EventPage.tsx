@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { serverNow, type Hold, type Section } from "./api";
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
+import { serverNow, type Checkout, type Hold, type Section } from "./api";
 import { count, countdown, dateTime, money } from "./format";
 import { SeatMap } from "./SeatMap";
 import { useBooking } from "./useBooking";
 
+// Stripe's code is loaded only when someone pays. Without a key, as after
+// `make up`, a form for our own stand-in takes its place.
+const CardForm = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY
+  ? lazy(() => import("./StripeForm"))
+  : lazy(() => import("./PracticeForm"));
+
 const NO_SEATS: ReadonlySet<number> = new Set();
 
 export function EventPage({ eventId }: { eventId: string }) {
-  const { event, seatMap, loadError, user, selected, hold, notice, busy, toggle, holdSeats, release, signOut } =
-    useBooking(eventId);
+  const booking = useBooking(eventId);
+  const { event, seatMap, loadError, user, selected, hold, notice, busy, toggle, holdSeats, signOut } = booking;
   const mine = useMemo(() => (hold ? new Set(hold.seat_ids) : NO_SEATS), [hold]);
 
   useEffect(() => {
@@ -40,8 +46,18 @@ export function EventPage({ eventId }: { eventId: string }) {
             onToggle={toggle}
           />
           <aside className="ticket" aria-label="Your seats">
-            {hold ? (
-              <HeldSeats hold={hold} sections={seatMap.sections} busy={busy} onRelease={release} />
+            {hold?.status === "booked" || (hold && booking.authorized) ? (
+              <BookedSeats hold={hold} sections={seatMap.sections} onBuyMore={booking.buyMore} />
+            ) : hold ? (
+              <HeldSeats
+                hold={hold}
+                checkout={booking.checkout}
+                sections={seatMap.sections}
+                busy={busy}
+                onPay={booking.pay}
+                onAuthorized={booking.onAuthorized}
+                onRelease={booking.release}
+              />
             ) : (
               <ChosenSeats
                 sections={seatMap.sections}
@@ -60,10 +76,13 @@ export function EventPage({ eventId }: { eventId: string }) {
   );
 }
 
-function HeldSeats({ hold, sections, busy, onRelease }: {
+function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRelease }: {
   hold: Hold;
+  checkout: Checkout | undefined;
   sections: Section[];
   busy: boolean;
+  onPay: () => void;
+  onAuthorized: () => void;
   onRelease: () => void;
 }) {
   return (
@@ -71,9 +90,36 @@ function HeldSeats({ hold, sections, busy, onRelease }: {
       <h2>{count(hold.seat_ids.length, "seat")} held for you</h2>
       <Countdown until={hold.expires_at} />
       <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+      {hold.status === "paying" && checkout ? (
+        <Suspense fallback={<p>Loading the card form…</p>}>
+          <CardForm clientSecret={checkout.client_secret} amountCents={checkout.amount_cents} onAuthorized={onAuthorized} />
+        </Suspense>
+      ) : (
+        <button type="button" className="action" disabled={busy} onClick={onPay}>
+          {busy ? "One moment…" : "Go to payment"}
+        </button>
+      )}
       <button type="button" className="action secondary" disabled={busy} onClick={onRelease}>
         Release seats
       </button>
+    </>
+  );
+}
+
+function BookedSeats({ hold, sections, onBuyMore }: { hold: Hold; sections: Section[]; onBuyMore: () => void }) {
+  const confirmed = hold.booking?.status === "confirmed";
+  return (
+    <>
+      <h2>{confirmed ? "Booked. See you there!" : "Confirming your booking…"}</h2>
+      <p>
+        {confirmed
+          ? `${count(hold.seat_ids.length, "seat")} paid. Your booking number is ${hold.booking!.id.slice(0, 8)}.`
+          : "Your card was accepted. This normally takes a few seconds, and sometimes up to a minute."}
+      </p>
+      <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+      {confirmed && (
+        <button type="button" className="action secondary" onClick={onBuyMore}>Buy more seats</button>
+      )}
     </>
   );
 }

@@ -28,20 +28,27 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Payments** (`make test-payments`). Webhooks wait in a mailbox until the test delivers them, so each test decides which arrive, how often and in which order.
 
-1. Stop the worker after each step (authorized, booked, captured but not recorded) using hooks, start a new one and check that the result is one booking and one capture.
-2. Webhooks sent twice, out of order, and not at all.
-3. Declined card, then a good card on the same payment.
-4. Authorization that arrives after the hold expired. Nothing is captured.
-5. A wrong amount or currency. It is cancelled and an alert is raised.
-6. A 500 from Stripe. Stripe [replays stored errors](https://docs.stripe.com/api/idempotent_requests) for the same key, so the worker must read the current state and use a new key.
+1. Webhooks sent twice, out of order, and not at all.
+2. Declined card, then a good card on the same payment.
+3. Authorization that arrives after the hold expired. Nothing is captured.
+4. A wrong amount or currency. It is cancelled and an alert is raised.
+5. A 500 from Stripe. Stripe [replays stored errors](https://docs.stripe.com/api/idempotent_requests) for the same key, so the worker must read the current state and use a new key.
+
+**Crashes** (`make test-crash`). The api and the worker run as real processes and are ended with `SIGKILL`, which no program can catch. Then a new process has to finish the work.
+
+1. The api dies while it creates the PaymentIntent, before or after Stripe has done it. The browser asks again, and there is still one PaymentIntent.
+2. The worker dies in the middle of booking, after booking but before the webhook is marked, and before or after Stripe has done a create, capture, cancel or refund.
+3. The worker is killed at random moments while 60 people pay and half of the webhooks get lost. The result is 60 bookings and 60 captures.
+
+**Audit:** money is taken behind the back of the service, and the audit must refund it, once, and leave good payments alone.
 
 **Waiting room:** the checks listed in [WAITING_ROOM.md](WAITING_ROOM.md), plus expired, altered, wrong-user and wrong-event tokens.
 
 **HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
 
-**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back.
+**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time.
 
-**Real Stripe:** a small set run by hand with `make test-stripe`, using sandbox keys from `.env`. It covers success, decline, 3D Secure and cancel. It is not in CI, so no key is stored on GitHub.
+**Real Stripe:** `make test-stripe` makes the same calls to `fakepay` and to the Stripe sandbox, and expects the same answers. It covers create, decline, 3D Secure, capture, cancel, refund and list. The sandbox half is run by hand with the key from `.env`. It is not in CI, so no key is stored on GitHub. Stripe's own card form is tried by hand after `make up-stripe`.
 
 ## Load test
 

@@ -188,6 +188,13 @@ h1 {
   font-weight: 700;
   cursor: pointer;
 }
+.action + .action, .card-form + .action { margin-top: 10px; }
+.card-form input { accent-color: var(--ink); }
+.card-form fieldset { border: 0; margin: 0 0 16px; padding: 0; }
+.card-form legend { padding: 0; margin-bottom: 8px; }
+.card-form label { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
+.card-form .action { margin-top: 16px; }
+.card-error { margin-top: 12px; color: var(--velvet); font-weight: 600; }
 .action.secondary { background: none; color: var(--ink); }
 .action:disabled { opacity: 0.6; cursor: progress; }
 .notice:not(:empty) { margin-top: 14px; }

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/stripe/stripe-go/v87"
@@ -183,9 +184,11 @@ func TestConfirmNeedsTheClientSecretOrTheKey(t *testing.T) {
 	pi, err := create(t, client, "k1", 5000)
 	require.NoError(t, err)
 	confirm := func(clientSecret string) int {
+		t.Helper()
 		req := httptest.NewRequest("POST", "/v1/payment_intents/"+pi.ID+"/confirm?payment_method=pm_card_visa&client_secret="+clientSecret, nil)
 		res := httptest.NewRecorder()
 		fake.ServeHTTP(res, req)
+		require.Equal(t, "*", res.Header().Get("Access-Control-Allow-Origin"), "a browser would hide the answer")
 		return res.Code
 	}
 	require.Equal(t, http.StatusUnauthorized, confirm("wrong"))
@@ -198,4 +201,31 @@ func requireCode(t *testing.T, err error, status int, code stripe.ErrorCode) {
 	require.ErrorAs(t, err, &stripeErr)
 	require.Equal(t, status, stripeErr.HTTPStatusCode)
 	require.Equal(t, code, stripeErr.Code)
+}
+
+func TestListingGoesThroughAllPagesNewestFirst(t *testing.T) {
+	fake, client, _ := newFake(t, fakepay.Config{})
+	var want []string
+	for i := range 5 {
+		pi, err := create(t, client, "key-"+string(rune('a'+i)), 5000)
+		require.NoError(t, err)
+		want = append([]string{pi.ID}, want...)
+	}
+	// One is too old to be listed, and one was paid and refunded.
+	fake.Change(want[4], func(pi *fakepay.Intent) { pi.Created -= 3600 })
+	fake.Change(want[1], func(pi *fakepay.Intent) { pi.Status, pi.Refunded = "succeeded", true })
+
+	params := &stripe.PaymentIntentListParams{CreatedRange: &stripe.RangeQueryParams{GreaterThanOrEqual: time.Now().Unix() - 600}}
+	params.Limit = stripe.Int64(2) // so that it takes several pages
+	params.AddExpand("data.latest_charge")
+	var got, refunded []string
+	for pi, err := range client.V1PaymentIntents.List(t.Context(), params).All(t.Context()) {
+		require.NoError(t, err)
+		got = append(got, pi.ID)
+		if pi.LatestCharge != nil && pi.LatestCharge.Refunded {
+			refunded = append(refunded, pi.ID)
+		}
+	}
+	require.Equal(t, want[:4], got)
+	require.Equal(t, want[1:2], refunded)
 }

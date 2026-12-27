@@ -19,5 +19,6 @@ The Stripe sandbox allows [25 requests per second, and Stripe advises against lo
 
 ## Consequences
 
-- About 400 lines to write and maintain. Listing PaymentIntents is added with the hourly audit that needs it.
-- It can behave differently from Stripe, so a small set of tests also runs against the real sandbox by hand.
+- About 500 lines to write and maintain.
+- It can behave differently from Stripe, so `make test-stripe` runs the same calls against both by hand.
+- `make up` uses it too, so anyone can try a purchase without a Stripe account. `make up-stripe` switches to the sandbox. Each has its own database volume, because the payments of one don't exist in the other.

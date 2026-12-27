@@ -28,7 +28,11 @@ export type Hold = {
   seat_ids: number[];
   total_cents: number;
   expires_at: string;
+  /** From the moment the card is authorized. Only "confirmed" means sold. */
+  booking?: { id: string; status: "pending_capture" | "confirmed" | "capture_failed" };
 };
+
+export type Checkout = { client_secret: string; amount_cents: number; expires_at: string };
 
 export class ApiError extends Error {
   constructor(
@@ -50,8 +54,8 @@ const RETRY_DELAYS_MS = [500, 1500];
 
 /**
  * Sends a request, and sends it again if no clear answer comes back. That is
- * safe for every call in this file: creating a hold carries an idempotency
- * key, and the others have the same effect once or many times.
+ * safe for every call in this file: creating a hold and starting checkout
+ * carry an idempotency key, and the others have the same effect once or many times.
  */
 async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -112,5 +116,7 @@ export const api = {
   createHold: (eventId: string, seatIds: number[], idempotencyKey: string) =>
     request<Hold>("POST", `/events/${id(eventId)}/holds`, { seat_ids: seatIds }, { "Idempotency-Key": idempotencyKey }),
   getHold: (holdId: string) => request<Hold>("GET", `/holds/${id(holdId)}`),
+  checkout: (holdId: string, idempotencyKey: string) =>
+    request<Checkout>("POST", `/holds/${id(holdId)}/checkout`, undefined, { "Idempotency-Key": idempotencyKey }),
   releaseHold: (holdId: string) => request<void>("DELETE", `/holds/${id(holdId)}`),
 };

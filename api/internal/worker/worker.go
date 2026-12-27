@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// runTimeout ends a run that hangs, for example on a dead connection.
-const runTimeout = 10 * time.Second
+// minRunTimeout ends a run that hangs, for example on a dead connection. Jobs
+// that run rarely have more to do, so they get a tenth of their interval.
+const minRunTimeout = 10 * time.Second
 
 // Every runs job now and then once per interval, until ctx is cancelled. A run
 // that fails is logged and the next one happens as usual. Runs never overlap.
@@ -19,7 +20,7 @@ func Every(ctx context.Context, logger *slog.Logger, name string, interval time.
 	defer ticker.Stop()
 	for {
 		// An error during shutdown only means that the run was cut short.
-		if err := runOnce(ctx, job); err != nil && ctx.Err() == nil {
+		if err := runOnce(ctx, max(minRunTimeout, interval/10), job); err != nil && ctx.Err() == nil {
 			logger.Error("job failed", "job", name, "error", err)
 		}
 		select {
@@ -30,8 +31,8 @@ func Every(ctx context.Context, logger *slog.Logger, name string, interval time.
 	}
 }
 
-func runOnce(ctx context.Context, job func(context.Context) error) (err error) {
-	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+func runOnce(ctx context.Context, timeout time.Duration, job func(context.Context) error) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// Without this, a panic in one job would stop the whole process.
 	defer func() {
