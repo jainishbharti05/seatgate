@@ -32,7 +32,7 @@ func TestManyUsersOneSeatOneWinner(t *testing.T) {
 	pool := testdb.Pool(t)
 	eventID, seats := newEvent(t, pool, 300, 1)
 
-	won := race(t, hold.NewService(pool), eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	won := race(t, pool, hold.NewService(pool), eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
 	t.Logf("%d users asked for 1 seat, %d got it", users, won)
 	require.EqualValues(t, 1, won)
 }
@@ -47,7 +47,7 @@ func TestOverlappingGroupsHaveExactlyOneWinner(t *testing.T) {
 		// Any two of these pairs share a seat, so only one can win. The third
 		// is given in the opposite order, which is what invites a deadlock.
 		pairs := [][]int64{{s[0], s[1]}, {s[1], s[2]}, {s[2], s[0]}}
-		won := race(t, holds, eventID, users, func(i int) []int64 { return pairs[i%3] })
+		won := race(t, pool, holds, eventID, users, func(i int) []int64 { return pairs[i%3] })
 		require.EqualValues(t, 1, won)
 	}
 	t.Logf("%d rounds of %d users, one winner each", rounds, len(users))
@@ -67,7 +67,7 @@ func TestAnExpiredSeatHasOneNewOwner(t *testing.T) {
 		for range 4 {
 			sweeps.Go(func() error { _, err := holds.Sweep(t.Context()); return err })
 		}
-		won := race(t, holds, eventID, users, func(int) []int64 { return seats })
+		won := race(t, pool, holds, eventID, users, func(int) []int64 { return seats })
 		require.NoError(t, sweeps.Wait())
 		require.EqualValues(t, 1, won)
 		requireStatus(t, pool, old.ID, "expired")
@@ -84,15 +84,16 @@ func TestOneUserInManyTabsGetsOneHold(t *testing.T) {
 	for i := range sameUser {
 		sameUser[i] = user
 	}
-	won := race(t, hold.NewService(pool), eventID, sameUser, func(i int) []int64 { return seats[i : i+1] })
+	won := race(t, pool, hold.NewService(pool), eventID, sameUser, func(i int) []int64 { return seats[i : i+1] })
 	require.EqualValues(t, 1, won)
 }
 
 // race lets every user ask for seats at the same moment and returns how many
 // got them. Any error other than a normal refusal, such as a deadlock, fails
 // the test.
-func race(t *testing.T, holds seatHolder, eventID uuid.UUID, users []uuid.UUID, seatsFor func(i int) []int64) int64 {
+func race(t *testing.T, pool *pgxpool.Pool, holds seatHolder, eventID uuid.UUID, users []uuid.UUID, seatsFor func(i int) []int64) int64 {
 	t.Helper()
+	openAllConnections(t, pool)
 	var won atomic.Int64
 	var g errgroup.Group
 	start := make(chan struct{})
@@ -109,6 +110,22 @@ func race(t *testing.T, holds seatHolder, eventID uuid.UUID, users []uuid.UUID, 
 	close(start)
 	require.NoError(t, g.Wait())
 	return won.Load()
+}
+
+// openAllConnections fills the pool. A new pool has one open connection, and
+// on a fast machine the first request can finish on it before the second
+// connection is ready. Then there would be no race at all.
+func openAllConnections(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	conns := make([]*pgxpool.Conn, pool.Config().MaxConns)
+	for i := range conns {
+		conn, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		conns[i] = conn
+	}
+	for _, conn := range conns {
+		conn.Release()
+	}
 }
 
 func ignoreRefusals(err error) error {
@@ -139,7 +156,23 @@ func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
 	pool := brokenDatabase(t)
 	eventID, seats := newEvent(t, pool, 300, 1)
 
-	won := race(t, brokenHolder{hold.NewService(pool), pool}, eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	// Holding the first request back until a second one has also seen a free
+	// seat makes the bad timing certain, so this doesn't depend on luck.
+	var looked atomic.Int64
+	twoLooked := make(chan struct{})
+	broken := brokenHolder{hold.NewService(pool), pool, func(context.Context) error {
+		if looked.Add(1) == 2 {
+			close(twoLooked)
+		}
+		select {
+		case <-twoLooked:
+			return nil
+		case <-time.After(30 * time.Second):
+			return errors.New("no second request saw the seat as free")
+		}
+	}}
+
+	won := race(t, pool, broken, eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
 	t.Logf("broken version: %d users asked for 1 seat, %d got it", users, won)
 	require.Greater(t, won, int64(1), "the broken version was not caught")
 }
@@ -149,7 +182,12 @@ func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
 func TestChurnCatchesABrokenVersion(t *testing.T) {
 	t.Parallel()
 	pool := brokenDatabase(t)
-	got := churn(t, pool, brokenHolder{hold.NewService(pool), pool}, true)
+	// Any real work between the two steps leaves a gap like this one.
+	gap := func(context.Context) error {
+		time.Sleep(rand.N(20 * time.Millisecond))
+		return nil
+	}
+	got := churn(t, pool, brokenHolder{hold.NewService(pool), pool, gap}, true)
 	require.Positive(t, got.oversold, "the broken version was not caught")
 	require.Positive(t, got.doubleHeld, "the broken version was not caught")
 }
@@ -168,6 +206,7 @@ func brokenDatabase(t *testing.T) *pgxpool.Pool {
 type brokenHolder struct {
 	*hold.Service // Release works as in the real one
 	pool          *pgxpool.Pool
+	gap           func(context.Context) error // runs between looking and taking
 }
 
 func (b brokenHolder) Create(ctx context.Context, eventID, userID uuid.UUID, seatIDs []int64) (hold.Hold, error) {
@@ -181,8 +220,9 @@ func (b brokenHolder) Create(ctx context.Context, eventID, userID uuid.UUID, sea
 		if taken > 0 {
 			return hold.ErrSeatsUnavailable
 		}
-		// Any real work between the two steps leaves a gap like this one.
-		time.Sleep(rand.N(5 * time.Millisecond))
+		if err := b.gap(ctx); err != nil {
+			return err
+		}
 		rows, err := q.InsertHold(ctx, store.InsertHoldParams{
 			EventID: eventID, UserID: userID, TotalCents: seatPrice * int64(len(seatIDs)), HoldSeconds: 1,
 		})
