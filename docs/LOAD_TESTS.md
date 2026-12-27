@@ -4,29 +4,32 @@
 
 ## `spike`: everyone at once, no waiting room
 
-2026-12-27, commit ff2dbae, one run each. A Linux cloud machine with 4 CPUs and 16 GB ran everything, including k6, so real latency would be lower. All shoppers arrive within 10 seconds and want one of 500 seats.
+2026-12-27, one run each. All shoppers arrive within 10 seconds and want one of 500 seats. Each machine ran everything, including k6, so latency on separate machines would differ.
 
-| | 1,000 shoppers | 2,000 shoppers |
-| --- | --- | --- |
-| Seats sold twice | **0** | **0** |
-| Seats sold | 500 | 499 |
-| Holds refused because someone else was faster | 10,599 | 14,124 |
-| Server errors | 0 of 34,692 requests | 0 of 49,270 requests |
-| Hold seats, p50 / p95 / p99 | 9 / 56 / 173 ms | 123 / 712 / 992 ms |
-| Load the seat map, p50 / p95 / p99 | 13 / 228 / 565 ms | 1,261 / 2,613 / 2,960 ms |
-| Sign in, p50 / p95 / p99 | 2 / 130 / 582 ms | 353 / 2,015 / 2,252 ms |
+- **Laptop:** MacBook Pro with Apple silicon, Docker Desktop with 10 CPUs and 8 GB, commit dd37251
+- **Cloud:** Linux on x86_64 with 4 CPUs and 16 GB, commit ff2dbae, which has the same code
 
-The goal of 150 ms for the p95 of a hold is met with 1,000 shoppers and missed with 2,000. Bookings stay correct in both.
+| | Laptop, 2,000 shoppers | Cloud, 1,000 shoppers | Cloud, 2,000 shoppers |
+| --- | --- | --- | --- |
+| Seats sold twice | **0** | **0** | **0** |
+| Seats sold | 500 | 500 | 499 |
+| Holds refused because someone else was faster | 22,217 | 10,599 | 14,124 |
+| Server errors | 0 of 80,276 requests | 0 of 34,692 requests | 0 of 49,270 requests |
+| Hold seats, p50 / p95 / p99 | 0.7 / 2.9 / 9.2 ms | 9 / 56 / 173 ms | 123 / 712 / 992 ms |
+| Load the seat map, p50 / p95 / p99 | 1.5 / 4.7 / 14 ms | 13 / 228 / 565 ms | 1,261 / 2,613 / 2,960 ms |
+| Sign in, p50 / p95 / p99 | 0.5 / 4.0 / 16 ms | 2 / 130 / 582 ms | 353 / 2,015 / 2,252 ms |
+
+The goal of 150 ms for the p95 of a hold is met except with 2,000 shoppers on the cloud machine. Bookings stay correct in every run.
 
 ## What is slow, and why
 
-With 2,000 shoppers the machine is out of CPU. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
+With 2,000 shoppers the cloud machine is out of CPU. The laptop has enough, so its limit is still unknown. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
 
 Two parts of the plan address this. With server-sent events (session 8), each api instance reads the seat map 4 times a second, however many people watch. The waiting room (day 7) limits how many people shop at once.
 
 ## Pool sizes
 
-The seat map also slows down holds, because both need the same CPU. So the number of connections for reads decides how much is left for holds. With 2,000 shoppers:
+The seat map also slows down holds, because both need the same CPU. So the number of connections for reads decides how much is left for holds. With 2,000 shoppers on the cloud machine:
 
 | Read connections per api instance | Hold p95 | Seat map p95 |
 | --- | --- | --- |
@@ -38,4 +41,4 @@ Two runs each, and they differ a lot. The order for holds was the same every tim
 
 ## When an api instance goes away
 
-60 users sent requests without a break for 22 seconds while one instance was stopped and later the other one killed. nginx passed the requests on to the instance that was left, and none of 82,976 failed. An earlier run had 1 failure in 107,690, when Docker removed the dead instance from its DNS at the moment nginx wanted to try the other one. The browser repeats such a request with the same idempotency key.
+On the cloud machine, 60 users sent requests without a break for 22 seconds while one instance was stopped and later the other one killed. nginx passed the requests on to the instance that was left, and none of 82,976 failed. An earlier run had 1 failure in 107,690, when Docker removed the dead instance from its DNS at the moment nginx wanted to try the other one. The browser repeats such a request with the same idempotency key.
