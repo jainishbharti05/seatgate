@@ -59,6 +59,18 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// OwnPool connects to a new migrated database that no other test uses. It is
+// for tests that sweep, audit or change the schema of the whole database.
+func OwnPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := EmptyDatabase(t)
+	require.NoError(t, store.Migrate(t.Context(), url, slog.New(slog.DiscardHandler)))
+	pool, err := store.NewPool(t.Context(), url, 20)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}
+
 // EmptyDatabase creates a database without any tables and returns its URL.
 func EmptyDatabase(t *testing.T) string {
 	t.Helper()

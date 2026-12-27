@@ -1,5 +1,6 @@
 // Command seatgate is the whole backend. The first argument picks what this
-// process does: "api" serves HTTP, "migrate" updates the database schema.
+// process does: "api" serves HTTP, "worker" runs background jobs, and "migrate"
+// updates the database schema.
 package main
 
 import (
@@ -12,18 +13,25 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
 
 const (
-	readPoolSize    = 8 // docs/ARCHITECTURE.md lists the pools
+	// docs/ARCHITECTURE.md lists the pools.
+	readPoolSize   = 8
+	workerPoolSize = 8
+
 	shutdownTimeout = 10 * time.Second
+	sweepInterval   = time.Second
 )
 
 // main only connects run to the real process. run returns errors instead of
@@ -38,8 +46,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	if len(args) != 1 || (args[0] != "api" && args[0] != "migrate") {
-		return errors.New("usage: seatgate api|migrate")
+	if len(args) != 1 || !slices.Contains([]string{"api", "worker", "migrate"}, args[0]) {
+		return errors.New("usage: seatgate api|worker|migrate")
 	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
@@ -47,10 +55,36 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	}
 	logger := slog.New(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	if args[0] == "migrate" {
+	switch args[0] {
+	case "migrate":
 		return store.Migrate(ctx, cfg.DatabaseURL, logger)
+	case "worker":
+		return runWorker(ctx, cfg, logger)
+	default:
+		return runAPI(ctx, cfg, logger)
 	}
-	return runAPI(ctx, cfg, logger)
+}
+
+// runWorker runs the background jobs until ctx is cancelled. Several workers
+// can run at the same time.
+func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	pool, err := store.NewPool(ctx, cfg.DatabaseURL, workerPoolSize)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	holds := hold.NewService(pool)
+
+	logger.Info("worker started")
+	worker.Every(ctx, logger, "sweep expired holds", sweepInterval, func(ctx context.Context) error {
+		swept, err := holds.Sweep(ctx)
+		if swept > 0 {
+			logger.Info("expired holds", "count", swept)
+		}
+		return err
+	})
+	logger.Info("worker stopped")
+	return nil
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {

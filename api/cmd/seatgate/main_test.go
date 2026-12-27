@@ -7,15 +7,50 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"time"
+	"uuid"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 )
 
 func TestRunExplainsItsCommands(t *testing.T) {
 	for _, args := range [][]string{nil, {"unknown"}, {"api", "extra"}} {
 		err := run(t.Context(), args, func(string) string { return "" }, io.Discard)
-		require.ErrorContains(t, err, "usage: seatgate api|migrate")
+		require.ErrorContains(t, err, "usage: seatgate api|worker|migrate")
 	}
+}
+
+func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	var holdID uuid.UUID
+	require.NoError(t, pool.QueryRow(t.Context(), `
+		WITH u AS (INSERT INTO users (email) VALUES ('a@example.com') RETURNING id),
+		e AS (
+			INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+			VALUES ('Test', 'Hall', now() + interval '1 day', now(), now(), 100) RETURNING id
+		)
+		INSERT INTO holds (event_id, user_id, total_cents, expires_at)
+		SELECT e.id, u.id, 5000, now() + interval '1 second' FROM e, u RETURNING id`).Scan(&holdID))
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	stopped := make(chan error, 1)
+	getenv := func(name string) string {
+		return map[string]string{"DATABASE_URL": pool.Config().ConnString()}[name]
+	}
+	go func() { stopped <- run(ctx, []string{"worker"}, getenv, io.Discard) }()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var status string
+		require.NoError(c, pool.QueryRow(t.Context(), `SELECT status FROM holds WHERE id = $1`, holdID).Scan(&status))
+		require.Equal(c, "expired", status)
+	}, 10*time.Second, 50*time.Millisecond)
+
+	stop()
+	require.NoError(t, <-stopped)
 }
 
 func TestServeFinishesRequestsInProgressBeforeStopping(t *testing.T) {
