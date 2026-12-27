@@ -1,0 +1,41 @@
+# Load test results
+
+`make load-spike` runs the test and prints these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
+
+## `spike`: everyone at once, no waiting room
+
+2026-12-27, commit ff2dbae, one run each. A Linux cloud machine with 4 CPUs and 16 GB ran everything, including k6, so real latency would be lower. All shoppers arrive within 10 seconds and want one of 500 seats.
+
+| | 1,000 shoppers | 2,000 shoppers |
+| --- | --- | --- |
+| Seats sold twice | **0** | **0** |
+| Seats sold | 500 | 499 |
+| Holds refused because someone else was faster | 10,599 | 14,124 |
+| Server errors | 0 of 34,692 requests | 0 of 49,270 requests |
+| Hold seats, p50 / p95 / p99 | 9 / 56 / 173 ms | 123 / 712 / 992 ms |
+| Load the seat map, p50 / p95 / p99 | 13 / 228 / 565 ms | 1,261 / 2,613 / 2,960 ms |
+| Sign in, p50 / p95 / p99 | 2 / 130 / 582 ms | 353 / 2,015 / 2,252 ms |
+
+The goal of 150 ms for the p95 of a hold is met with 1,000 shoppers and missed with 2,000. Bookings stay correct in both.
+
+## What is slow, and why
+
+With 2,000 shoppers the machine is out of CPU. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
+
+Two parts of the plan address this. With server-sent events (session 8), each api instance reads the seat map 4 times a second, however many people watch. The waiting room (day 7) limits how many people shop at once.
+
+## Pool sizes
+
+The seat map also slows down holds, because both need the same CPU. So the number of connections for reads decides how much is left for holds. With 2,000 shoppers:
+
+| Read connections per api instance | Hold p95 | Seat map p95 |
+| --- | --- | --- |
+| 8, the first guess | 724 and 1,217 ms | 1,611 and 2,712 ms |
+| **4** | 576 and 712 ms | 1,910 and 2,613 ms |
+| 2 | 279 and 312 ms | 2,004 and 2,525 ms |
+
+Two runs each, and they differ a lot. The order for holds was the same every time. It is now 4. With 2, holds were faster still, but sign-in and incoming webhooks use the same connections and would wait behind the seat map. Halving the 20 connections for bookings didn't help, so they stay. This is worth measuring again after session 8.
+
+## When an api instance goes away
+
+60 users sent requests without a break for 22 seconds while one instance was stopped and later the other one killed. nginx passed the requests on to the instance that was left, and none of 82,976 failed. An earlier run had 1 failure in 107,690, when Docker removed the dead instance from its DNS at the moment nginx wanted to try the other one. The browser repeats such a request with the same idempotency key.
