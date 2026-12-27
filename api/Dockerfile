@@ -5,7 +5,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 # Without cgo the result is one file with no library dependencies.
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /seatgate ./cmd/seatgate
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o / ./cmd/seatgate ./cmd/fakepay
+
+# The stand-in for Stripe, built only when asked for with --target fakepay.
+FROM alpine:3.25 AS fakepay
+COPY --from=build /fakepay /usr/local/bin/fakepay
+USER nobody
+EXPOSE 8090
+ENTRYPOINT ["fakepay"]
 
 FROM alpine:3.25
 COPY --from=build /seatgate /usr/local/bin/seatgate

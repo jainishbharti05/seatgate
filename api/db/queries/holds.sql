@@ -94,12 +94,15 @@ SELECT id FROM holds
 WHERE event_id = @event_id AND user_id = @user_id AND status IN ('active', 'paying');
 
 -- name: GetHold :one
--- Like the seat map, this shows an expired hold as expired before it is swept.
+-- Like the seat map, this shows an expired hold as expired before it is swept,
+-- but not one that is being paid for, because until then the payment can win.
 SELECT h.id, h.event_id, h.total_cents, h.expires_at,
-       (CASE WHEN h.status IN ('active', 'paying') AND h.expires_at <= now() THEN 'expired'
+       (CASE WHEN h.status = 'active' AND h.expires_at <= now() THEN 'expired'
              ELSE h.status END)::text AS status,
-       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids
+       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids,
+       b.id AS booking_id, b.status AS booking_status
 FROM holds h
+LEFT JOIN bookings b ON b.hold_id = h.id
 WHERE h.id = @hold_id AND h.user_id = @user_id;
 
 -- name: SweepExpiredHolds :one

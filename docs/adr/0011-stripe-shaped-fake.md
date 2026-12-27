@@ -10,7 +10,7 @@ The Stripe sandbox allows [25 requests per second, and Stripe advises against lo
 
 ## Decision
 
-`fakepay` is a small HTTP server that implements create, retrieve, list, capture, cancel and refund for PaymentIntents and sends signed webhooks. The app uses the same stripe-go client for both, with a different base URL through `NewBackendsWithConfig`.
+`fakepay` is a small HTTP server that implements create, retrieve, confirm, capture, cancel and refund for PaymentIntents and sends signed webhooks. The app uses the same stripe-go client for both, with a different base URL through `NewBackendsWithConfig`.
 
 ## Alternatives
 
@@ -19,5 +19,5 @@ The Stripe sandbox allows [25 requests per second, and Stripe advises against lo
 
 ## Consequences
 
-- About 250 lines to write and maintain.
+- About 400 lines to write and maintain. Listing PaymentIntents is added with the hourly audit that needs it.
 - It can behave differently from Stripe, so a small set of tests also runs against the real sandbox by hand.

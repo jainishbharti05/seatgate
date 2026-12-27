@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -16,6 +17,11 @@ type Config struct {
 	// SessionKey signs session cookies. Only the api needs it, so it can be empty.
 	SessionKey    []byte
 	SecureCookies bool
+	// The api and the worker need the Stripe key, and only the api the webhook
+	// secret. An empty base means Stripe itself, and fakepay sets it.
+	StripeSecretKey     string
+	StripeWebhookSecret string
+	StripeAPIBase       string
 }
 
 const minKeyLength = 32
@@ -28,6 +34,10 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:   getenv("DATABASE_URL"),
 		HTTPAddr:      cmp.Or(getenv("HTTP_ADDR"), ":8080"), // the first value that isn't empty
 		SecureCookies: true,
+
+		StripeSecretKey:     getenv("STRIPE_SECRET_KEY"),
+		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET"),
+		StripeAPIBase:       getenv("STRIPE_API_BASE"),
 	}
 	var errs []error
 	if cfg.DatabaseURL == "" {
@@ -50,6 +60,10 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("INSECURE_COOKIES: %w", err))
 		}
 		cfg.SecureCookies = !b
+	}
+	// The message leaves the key out, because it could be a live one.
+	if key := cfg.StripeSecretKey; key != "" && !strings.HasPrefix(key, "sk_test_") && !strings.HasPrefix(key, "rk_test_") {
+		errs = append(errs, errors.New("STRIPE_SECRET_KEY must start with sk_test_ or rk_test_, live keys are refused"))
 	}
 	return cfg, errors.Join(errs...)
 }

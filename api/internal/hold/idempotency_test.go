@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
+	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 )
 
@@ -39,7 +40,7 @@ func TestSameKeyInParallelGivesOneHold(t *testing.T) {
 	for _, h := range results {
 		require.Equal(t, results[0], h)
 	}
-	require.Equal(t, 1, queryOne[int](t, pool, `SELECT count(*) FROM holds WHERE event_id = $1`, eventID))
+	require.Equal(t, 1, testdb.QueryOne[int](t, pool, `SELECT count(*) FROM holds WHERE event_id = $1`, eventID))
 }
 
 func TestReplayReturnsTheFirstResponseEvenAfterTheHoldEnded(t *testing.T) {
@@ -68,9 +69,9 @@ func TestKeyBelongsToOneRequestOfOneUser(t *testing.T) {
 	require.NoError(t, err)
 
 	_, _, err = holds.CreateOnce(t.Context(), "shared-key", eventID, user, seats[1:])
-	require.ErrorIs(t, err, hold.ErrKeyReused)
+	require.ErrorIs(t, err, idempotency.ErrKeyReused)
 	_, _, err = holds.CreateOnce(t.Context(), "shared-key", otherEventID, user, seats[:1])
-	require.ErrorIs(t, err, hold.ErrKeyReused)
+	require.ErrorIs(t, err, idempotency.ErrKeyReused)
 
 	_, replayed, err := holds.CreateOnce(t.Context(), "shared-key", eventID, newUser(t, pool), seats[1:])
 	require.NoError(t, err)
@@ -101,12 +102,12 @@ func TestKeysAreForgottenAfterADay(t *testing.T) {
 		_, _, err := holds.CreateOnce(t.Context(), key, eventID, newUser(t, pool), seats[i:i+1])
 		require.NoError(t, err)
 	}
-	exec(t, pool, `UPDATE idempotency_keys SET created_at = now() - interval '25 hours' WHERE key = 'old-key-1'`)
+	testdb.Exec(t, pool, `UPDATE idempotency_keys SET created_at = now() - interval '25 hours' WHERE key = 'old-key-1'`)
 
-	deleted, err := holds.DeleteOldKeys(t.Context())
+	deleted, err := idempotency.DeleteOld(t.Context(), pool)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
-	require.Equal(t, "new-key-1", queryOne[string](t, pool, `SELECT key FROM idempotency_keys`))
+	require.Equal(t, "new-key-1", testdb.QueryOne[string](t, pool, `SELECT key FROM idempotency_keys`))
 }
 
 func TestGetShowsAHoldToItsOwner(t *testing.T) {
@@ -150,5 +151,5 @@ func TestHoldForADeletedUser(t *testing.T) {
 	pool := testdb.Pool(t)
 	eventID, seats := newEvent(t, pool, 300, 1)
 	_, _, err := hold.NewService(pool).CreateOnce(t.Context(), "ghost-key", eventID, uuid.New(), seats)
-	require.ErrorIs(t, err, hold.ErrUnknownUser)
+	require.ErrorIs(t, err, idempotency.ErrUnknownUser)
 }

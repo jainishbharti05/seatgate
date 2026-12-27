@@ -78,10 +78,12 @@ func (q *Queries) ExpireStaleHoldsForRequest(ctx context.Context, arg ExpireStal
 
 const getHold = `-- name: GetHold :one
 SELECT h.id, h.event_id, h.total_cents, h.expires_at,
-       (CASE WHEN h.status IN ('active', 'paying') AND h.expires_at <= now() THEN 'expired'
+       (CASE WHEN h.status = 'active' AND h.expires_at <= now() THEN 'expired'
              ELSE h.status END)::text AS status,
-       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids
+       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids,
+       b.id AS booking_id, b.status AS booking_status
 FROM holds h
+LEFT JOIN bookings b ON b.hold_id = h.id
 WHERE h.id = $1 AND h.user_id = $2
 `
 
@@ -91,15 +93,18 @@ type GetHoldParams struct {
 }
 
 type GetHoldRow struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	TotalCents int64
-	ExpiresAt  time.Time
-	Status     string
-	SeatIds    []int64
+	ID            uuid.UUID
+	EventID       uuid.UUID
+	TotalCents    int64
+	ExpiresAt     time.Time
+	Status        string
+	SeatIds       []int64
+	BookingID     *uuid.UUID
+	BookingStatus *string
 }
 
-// Like the seat map, this shows an expired hold as expired before it is swept.
+// Like the seat map, this shows an expired hold as expired before it is swept,
+// but not one that is being paid for, because until then the payment can win.
 func (q *Queries) GetHold(ctx context.Context, arg GetHoldParams) (GetHoldRow, error) {
 	row := q.db.QueryRow(ctx, getHold, arg.HoldID, arg.UserID)
 	var i GetHoldRow
@@ -110,6 +115,8 @@ func (q *Queries) GetHold(ctx context.Context, arg GetHoldParams) (GetHoldRow, e
 		&i.ExpiresAt,
 		&i.Status,
 		&i.SeatIds,
+		&i.BookingID,
+		&i.BookingStatus,
 	)
 	return i, err
 }

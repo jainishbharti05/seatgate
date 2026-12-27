@@ -3,8 +3,14 @@ package hold_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,7 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/jainishbharti05/seatgate/api/internal/fakepay"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
+	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 )
@@ -32,7 +40,7 @@ func TestManyUsersOneSeatOneWinner(t *testing.T) {
 	pool := testdb.Pool(t)
 	eventID, seats := newEvent(t, pool, 300, 1)
 
-	won := race(t, pool, hold.NewService(pool), eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	won := race(t, pool, hold.NewService(pool), eventID, testdb.NewUsers(t, pool, users), func(int) []int64 { return seats })
 	t.Logf("%d users asked for 1 seat, %d got it", users, won)
 	require.EqualValues(t, 1, won)
 }
@@ -40,7 +48,7 @@ func TestManyUsersOneSeatOneWinner(t *testing.T) {
 func TestOverlappingGroupsHaveExactlyOneWinner(t *testing.T) {
 	pool := testdb.Pool(t)
 	holds := hold.NewService(pool)
-	users := newUsers(t, pool, 100)
+	users := testdb.NewUsers(t, pool, 100)
 	const rounds = 50
 	for range rounds {
 		eventID, s := newEvent(t, pool, 300, 3)
@@ -56,7 +64,7 @@ func TestOverlappingGroupsHaveExactlyOneWinner(t *testing.T) {
 func TestAnExpiredSeatHasOneNewOwner(t *testing.T) {
 	pool := testdb.OwnPool(t)
 	holds := hold.NewService(pool)
-	users := newUsers(t, pool, 100)
+	users := testdb.NewUsers(t, pool, 100)
 	for range 20 {
 		eventID, seats := newEvent(t, pool, 300, 1)
 		old, err := holds.Create(t.Context(), eventID, users[0], seats)
@@ -72,7 +80,7 @@ func TestAnExpiredSeatHasOneNewOwner(t *testing.T) {
 		require.EqualValues(t, 1, won)
 		requireStatus(t, pool, old.ID, "expired")
 	}
-	requireCleanAudits(t, pool)
+	testdb.RequireCleanAudits(t, pool)
 }
 
 func TestOneUserInManyTabsGetsOneHold(t *testing.T) {
@@ -146,7 +154,7 @@ func TestChurnNeverOversells(t *testing.T) {
 			require.Zero(t, got.oversold)
 			require.Zero(t, got.doubleHeld)
 			require.Positive(t, got.resold, "no expired seat was sold again, so expiry was not tested")
-			requireCleanAudits(t, pool)
+			testdb.RequireCleanAudits(t, pool)
 		})
 	}
 }
@@ -172,7 +180,7 @@ func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
 		}
 	}}
 
-	won := race(t, pool, broken, eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	won := race(t, pool, broken, eventID, testdb.NewUsers(t, pool, users), func(int) []int64 { return seats })
 	t.Logf("broken version: %d users asked for 1 seat, %d got it", users, won)
 	require.Greater(t, won, int64(1), "the broken version was not caught")
 }
@@ -195,8 +203,8 @@ func TestChurnCatchesABrokenVersion(t *testing.T) {
 func brokenDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := testdb.OwnPool(t)
-	exec(t, pool, `DROP INDEX seat_claims_one_live_per_seat`)
-	exec(t, pool, `ALTER TABLE booking_seats DROP CONSTRAINT booking_seats_pkey`)
+	testdb.Exec(t, pool, `DROP INDEX seat_claims_one_live_per_seat`)
+	testdb.Exec(t, pool, `ALTER TABLE booking_seats DROP CONSTRAINT booking_seats_pkey`)
 	return pool
 }
 
@@ -256,12 +264,14 @@ func (o ownership) overlaps(other ownership) bool {
 
 // churn lets 300 users fight over 400 seats. Everyone wants the same block of
 // 40 seats, which moves through the hall. They pick 1 to 6 neighbouring seats,
-// then buy, cancel or walk away. Holds last one second, and many purchases are
-// timed to land right when the hold expires.
+// then buy, cancel or walk away. A hold lasts one second, and checkout extends it
+// by one more. Many checkouts and payments are timed to land right when the time
+// runs out. Payments go through the real payment code and a fake Stripe.
 func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) churnResult {
 	t.Helper()
 	const users, seatCount, blockSize, holdTime = 300, 400, 40, time.Second
-	eventID, seats := newEvent(t, pool, int(holdTime.Seconds()), seatCount)
+	eventID, seats := testdb.NewEvent(t, pool, int(holdTime.Seconds()), int(holdTime.Seconds()), seatCount)
+	till := newTill(t, pool, 0.1)
 
 	var made, bought, tooLate atomic.Int64
 	// What the users were told, kept apart from the database on purpose. If a
@@ -277,7 +287,7 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 	}
 
 	var g errgroup.Group
-	userIDs := newUsers(t, pool, users)
+	userIDs := testdb.NewUsers(t, pool, users)
 	start := time.Now()
 	running := func() bool { return time.Since(start) < churnTime }
 	for _, user := range userIDs {
@@ -304,14 +314,19 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 				switch p := rand.IntN(100); {
 				case p < 20: // buy, at a random moment up to just after the expiry
 					time.Sleep(rand.N(holdTime + 100*time.Millisecond))
-					ok, err := buy(t.Context(), pool, h.ID)
+					asked := time.Now()
+					result, err := till.buy(t.Context(), user, h.ID, holdTime)
 					if err != nil {
 						return err
 					}
-					if ok {
+					switch result {
+					case confirmed:
 						bought.Add(1)
 						mine.to = time.Time{}
-					} else {
+					case lostAfterCheckout:
+						mine.to = asked.Add(holdTime) // checkout extended it
+						tooLate.Add(1)
+					case lostBeforeCheckout:
 						tooLate.Add(1)
 					}
 				case p < 70:
@@ -365,7 +380,7 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 			got.doubleHeld++
 		}
 	}
-	got.resold = queryOne[int64](t, pool, `
+	got.resold = testdb.QueryOne[int64](t, pool, `
 		SELECT count(DISTINCT c.seat_id)
 		FROM seat_claims c JOIN holds h ON h.id = c.hold_id
 		JOIN booking_seats bs ON bs.seat_id = c.seat_id
@@ -375,28 +390,91 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 	return got
 }
 
-// buy stands in for the payment code, which doesn't exist yet. Like the real
-// one it goes ahead whenever the hold is still open, even just past its expiry,
-// and reports false if the hold has ended.
-func buy(ctx context.Context, pool *pgxpool.Pool, holdID uuid.UUID) (bool, error) {
-	bought := false
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			WITH booked AS (
-				UPDATE holds SET status = 'booked', closed_at = now()
-				WHERE id = $1 AND status = 'active'
-				RETURNING id, event_id, user_id, total_cents
-			)
-			INSERT INTO bookings (hold_id, event_id, user_id, total_cents) SELECT * FROM booked`, holdID)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
+// till is the payment side of the churn: a fake Stripe, and two workers that
+// process its webhooks and finish payments. A tenth of the webhooks arrive
+// twice, and dropRate of them never.
+type till struct {
+	fake     *fakepay.Server
+	payments *payment.Service
+	holds    *hold.Service
+}
+
+func newTill(t *testing.T, pool *pgxpool.Pool, dropRate float64) *till {
+	t.Helper()
+	const secret = "whsec_churn"
+	inbox := payment.NewInbox(pool, secret)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err == nil {
+			err = inbox.Receive(r.Context(), body, r.Header.Get("Stripe-Signature"))
 		}
-		bought = true
-		_, err = tx.Exec(ctx, `
-			INSERT INTO booking_seats (seat_id, booking_id)
-			SELECT c.seat_id, b.id FROM bookings b JOIN seat_claims c ON c.hold_id = b.hold_id AND c.live
-			WHERE b.hold_id = $1`, holdID)
-		return err
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(receiver.Close)
+	fake := fakepay.New(fakepay.Config{
+		WebhookURL: receiver.URL, WebhookSecret: secret, MaxDelay: 50 * time.Millisecond, DuplicateRate: 0.1, DropRate: dropRate,
 	})
-	return bought && err == nil, err
+	stripe := httptest.NewServer(fake)
+	t.Cleanup(stripe.Close)
+	// The worker has its own connections, as in cmd/seatgate. Otherwise it
+	// waits behind hundreds of users and nearly every payment is late.
+	workerPool, err := store.NewPool(t.Context(), pool.Config().ConnString(), 8)
+	require.NoError(t, err)
+	t.Cleanup(workerPool.Close)
+	client := payment.NewStripe("sk_test_churn", stripe.URL)
+	worker := payment.NewService(workerPool, client, slog.New(slog.DiscardHandler))
+
+	ctx, stop := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				// An error here shows up as a purchase that never finishes.
+				_ = worker.ProcessWebhooks(ctx)
+				_ = worker.Work(ctx)
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+	t.Cleanup(func() { stop(); workers.Wait(); fake.Wait() }) // runs before the servers close
+	return &till{fake, payment.NewService(pool, client, slog.New(slog.DiscardHandler)), hold.NewService(pool)}
+}
+
+type purchase int
+
+const (
+	lostBeforeCheckout purchase = iota
+	lostAfterCheckout
+	confirmed
+)
+
+// buy checks out, pays at a random moment up to just after the payment window,
+// and then waits to be told how it ended, as a browser would.
+func (s *till) buy(ctx context.Context, user, holdID uuid.UUID, window time.Duration) (purchase, error) {
+	c, _, err := s.payments.Checkout(ctx, uuid.New().String(), user, holdID)
+	if errors.Is(err, payment.ErrHoldEnded) {
+		return lostBeforeCheckout, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	time.Sleep(rand.N(window + 100*time.Millisecond))
+	ref, _, _ := strings.Cut(c.ClientSecret, "_secret_")
+	_ = s.fake.Pay(ref) // refused if the payment was canceled in the meantime
+
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		h, err := s.holds.Get(ctx, user, holdID)
+		if err != nil {
+			return 0, err
+		}
+		switch {
+		case h.Booking != nil && h.Booking.Status == "confirmed":
+			return confirmed, nil
+		case h.Status == "expired":
+			return lostAfterCheckout, nil
+		}
+	}
+	return 0, fmt.Errorf("the purchase of hold %s never finished", holdID)
 }

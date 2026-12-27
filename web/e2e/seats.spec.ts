@@ -1,46 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { deleteEvents, newEvent } from "./database";
 
-function sql(statement: string): string {
-  return execFileSync(
-    "docker",
-    ["compose", "-f", "../deploy/compose.yaml", "exec", "-T", "postgres",
-      "psql", "-U", "seatgate", "-d", "seatgate", "-v", "ON_ERROR_STOP=1", "-qtA", "-c", statement],
-    { encoding: "utf8" },
-  ).trim();
-}
-
-const events: string[] = [];
-
-/** Creates an event with one row of ten seats and returns its id. */
-function newEvent(holdSeconds: number): string {
-  const eventId = sql(`
-    WITH event AS (
-      INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds)
-      VALUES ('Browser test', 'Hall', now() + interval '1 day', now(), now(), 100, ${holdSeconds}) RETURNING id
-    ), section AS (
-      INSERT INTO sections (event_id, name, price_cents, position)
-      SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id
-    ), new_seats AS (
-      INSERT INTO seats (event_id, section_id, row_label, seat_number)
-      SELECT event_id, id, 'A', n FROM section, generate_series(1, 10) n
-    )
-    SELECT id FROM event`);
-  events.push(eventId);
-  return eventId;
-}
-
-// These events are in the local development database, so don't leave them there.
-test.afterEach(() => {
-  for (const id of events.splice(0)) {
-    sql(`
-      DELETE FROM seat_claims WHERE hold_id IN (SELECT id FROM holds WHERE event_id = '${id}');
-      DELETE FROM holds WHERE event_id = '${id}';
-      DELETE FROM seats WHERE event_id = '${id}';
-      DELETE FROM sections WHERE event_id = '${id}';
-      DELETE FROM events WHERE id = '${id}'`);
-  }
-});
+test.afterEach(deleteEvents);
 
 /** Opens the event in a separate browser profile, with its own cookies. */
 async function open(browser: Browser, eventId: string): Promise<Page> {

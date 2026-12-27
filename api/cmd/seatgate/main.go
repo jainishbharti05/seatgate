@@ -23,6 +23,8 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
+	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
+	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
@@ -36,6 +38,7 @@ const (
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
 	cleanupInterval = time.Hour
+	paymentInterval = 250 * time.Millisecond
 )
 
 // main only connects run to the real process. run returns errors instead of
@@ -72,12 +75,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 // runWorker runs the background jobs until ctx is cancelled. Several workers
 // can run at the same time.
 func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if cfg.StripeSecretKey == "" {
+		return errors.New("STRIPE_SECRET_KEY is required")
+	}
 	pool, err := store.NewPool(ctx, cfg.DatabaseURL, workerPoolSize)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 	holds := hold.NewService(pool)
+	payments := payment.NewService(pool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger)
 
 	logger.Info("worker started")
 	var jobs sync.WaitGroup
@@ -92,21 +99,34 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 	jobs.Go(func() {
 		worker.Every(ctx, logger, "delete old idempotency keys", cleanupInterval, func(ctx context.Context) error {
-			deleted, err := holds.DeleteOldKeys(ctx)
+			deleted, err := idempotency.DeleteOld(ctx, pool)
 			if deleted > 0 {
 				logger.Info("deleted old idempotency keys", "count", deleted)
 			}
 			return err
 		})
 	})
+	// Two loops, so a slow answer from Stripe doesn't hold up webhooks.
+	jobs.Go(func() { worker.Every(ctx, logger, "process webhooks", paymentInterval, payments.ProcessWebhooks) })
+	jobs.Go(func() { worker.Every(ctx, logger, "finish payments", paymentInterval, payments.Work) })
 	jobs.Wait()
 	logger.Info("worker stopped")
 	return nil
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	var missing []error
 	if len(cfg.SessionKey) == 0 {
-		return errors.New("SESSION_KEY is required")
+		missing = append(missing, errors.New("SESSION_KEY is required"))
+	}
+	if cfg.StripeSecretKey == "" {
+		missing = append(missing, errors.New("STRIPE_SECRET_KEY is required"))
+	}
+	if cfg.StripeWebhookSecret == "" {
+		missing = append(missing, errors.New("STRIPE_WEBHOOK_SECRET is required"))
+	}
+	if len(missing) > 0 {
+		return errors.Join(missing...)
 	}
 	// Separate pools, so people looking at the seat map can't use up the
 	// connections that bookings need.
@@ -129,6 +149,8 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Logger:        logger,
 		Events:        event.NewService(readPool),
 		Holds:         hold.NewService(bookingPool),
+		Payments:      payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
+		Webhooks:      payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:          auth.NewService(readPool, cfg.SessionKey),
 		SecureCookies: cfg.SecureCookies,
 	}))

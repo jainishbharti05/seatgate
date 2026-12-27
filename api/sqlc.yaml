@@ -13,6 +13,9 @@ sql:
           # Use Go's own types where sqlc would pick pgx wrapper types.
           - db_type: uuid
             go_type: {import: uuid, type: UUID}
+          - db_type: uuid
+            nullable: true
+            go_type: {import: uuid, type: UUID, pointer: true}
           - db_type: timestamptz
             go_type: {import: time, type: Time}
           - db_type: timestamptz

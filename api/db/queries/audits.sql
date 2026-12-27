@@ -17,3 +17,8 @@ FROM bookings b
 WHERE b.status IN ('pending_capture', 'confirmed')
   AND (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)
    <> (SELECT count(*) FROM seat_claims c WHERE c.hold_id = b.hold_id AND c.live);
+
+-- name: AuditCapturedWithoutBooking :many
+SELECT p.id, p.provider_ref
+FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id AND b.status = 'confirmed'
+WHERE p.status = 'captured' AND b.id IS NULL;

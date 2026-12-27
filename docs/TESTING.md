@@ -26,7 +26,7 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
 
-**Payments**
+**Payments** (`make test-payments`). Webhooks wait in a mailbox until the test delivers them, so each test decides which arrive, how often and in which order.
 
 1. Stop the worker after each step (authorized, booked, captured but not recorded) using hooks, start a new one and check that the result is one booking and one capture.
 2. Webhooks sent twice, out of order, and not at all.

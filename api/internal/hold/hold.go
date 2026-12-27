@@ -28,7 +28,6 @@ var (
 	ErrHoldExists       = errors.New("the user already has an open hold for this event")
 	ErrNotFound         = errors.New("hold not found")
 	ErrAlreadyBooked    = errors.New("the hold is already booked")
-	ErrUnknownUser      = errors.New("the user does not exist")
 )
 
 const (
@@ -37,9 +36,8 @@ const (
 	// sweepBatch keeps each sweep transaction short, so it holds few locks.
 	sweepBatch = 500
 
-	// Postgres error codes.
-	lockNotAvailable    = "55P03" // a failed NOWAIT
-	foreignKeyViolation = "23503"
+	// A Postgres error code.
+	lockNotAvailable = "55P03" // a failed NOWAIT
 
 	currency = "usd" // a constraint on events allows nothing else
 )
@@ -60,6 +58,14 @@ type Hold struct {
 	TotalCents int64     `json:"total_cents"`
 	Currency   string    `json:"currency"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	Booking    *Booking  `json:"booking,omitempty"` // once the card is authorized
+}
+
+// Booking says how far the purchase of a hold is. Only "confirmed" means that
+// the user has the seats.
+type Booking struct {
+	ID     uuid.UUID `json:"id"`
+	Status string    `json:"status"` // pending_capture, confirmed or capture_failed
 }
 
 type Service struct {
@@ -182,22 +188,26 @@ func create(ctx context.Context, q *store.Queries, eventID, userID uuid.UUID, se
 
 // Get returns one of the user's own holds, whether it is open or has ended.
 func (s *Service) Get(ctx context.Context, userID, holdID uuid.UUID) (Hold, error) {
-	h, err := s.queries.GetHold(ctx, store.GetHoldParams{HoldID: holdID, UserID: userID})
+	row, err := s.queries.GetHold(ctx, store.GetHoldParams{HoldID: holdID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Hold{}, ErrNotFound
 	}
 	if err != nil {
 		return Hold{}, fmt.Errorf("read hold: %w", err)
 	}
-	return Hold{
-		ID:         h.ID,
-		EventID:    h.EventID,
-		Status:     h.Status,
-		SeatIDs:    h.SeatIds,
-		TotalCents: h.TotalCents,
+	h := Hold{
+		ID:         row.ID,
+		EventID:    row.EventID,
+		Status:     row.Status,
+		SeatIDs:    row.SeatIds,
+		TotalCents: row.TotalCents,
 		Currency:   currency,
-		ExpiresAt:  h.ExpiresAt.UTC(),
-	}, nil
+		ExpiresAt:  row.ExpiresAt.UTC(),
+	}
+	if row.BookingID != nil {
+		h.Booking = &Booking{ID: *row.BookingID, Status: *row.BookingStatus}
+	}
+	return h, nil
 }
 
 // Release ends the user's hold and frees its seats. Releasing a hold that has
@@ -241,11 +251,7 @@ func (s *Service) Sweep(ctx context.Context) (int64, error) {
 	}
 }
 
-func isLockNotAvailable(err error) bool { return hasCode(err, lockNotAvailable) }
-
-func isForeignKeyViolation(err error) bool { return hasCode(err, foreignKeyViolation) }
-
-func hasCode(err error, code string) bool {
+func isLockNotAvailable(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == code
+	return errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable
 }

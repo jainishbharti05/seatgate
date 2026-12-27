@@ -14,6 +14,8 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
+	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
+	"github.com/jainishbharti05/seatgate/api/internal/payment"
 )
 
 // apiError is an error with a public code and message.
@@ -53,14 +55,17 @@ var publicErrors = []struct {
 	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
 	{hold.ErrEventNotFound, errNotFound},
 	{hold.ErrNotFound, errNotFound},
-	{hold.ErrUnknownUser, errUnauthenticated},
+	{idempotency.ErrUnknownUser, errUnauthenticated},
 	{hold.ErrInvalidSeats, invalidRequest("Pick at least one seat, and each seat only once.")},
 	{hold.ErrTooManySeats, newError(http.StatusUnprocessableEntity, "too_many_seats", "That is more seats than one person can hold.")},
 	{hold.ErrUnknownSeat, newError(http.StatusUnprocessableEntity, "unknown_seat", "This event has no such seat.")},
-	{hold.ErrKeyReused, newError(http.StatusUnprocessableEntity, "idempotency_key_reused", "This idempotency key was used for a different request.")},
+	{idempotency.ErrKeyReused, newError(http.StatusUnprocessableEntity, "idempotency_key_reused", "This idempotency key was used for a different request.")},
 	{hold.ErrSeatsUnavailable, newError(http.StatusConflict, "seats_unavailable", "One or more of these seats was just taken.")},
 	{hold.ErrHoldExists, newError(http.StatusConflict, "hold_exists", "You already hold seats for this event.")},
 	{hold.ErrAlreadyBooked, newError(http.StatusConflict, "already_booked", "These seats are already booked.")},
+	{payment.ErrHoldEnded, newError(http.StatusGone, "hold_ended", "Your hold ran out or was released. You have not been charged.")},
+	{payment.ErrProvider, newError(http.StatusBadGateway, "payment_provider_error", "The payment could not be started. Your seats are still held, so please try again.")},
+	{payment.ErrInvalidWebhook, invalidRequest("The signature is not valid.")},
 }
 
 // toAPIError is the one place that decides which HTTP answer an error gets.

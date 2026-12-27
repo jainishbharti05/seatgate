@@ -16,6 +16,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
+	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 )
 
@@ -31,6 +32,7 @@ func newClient(t *testing.T, pool *pgxpool.Pool) *client {
 		Logger:        slog.New(slog.DiscardHandler),
 		Events:        event.NewService(pool),
 		Holds:         hold.NewService(pool),
+		Payments:      payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
 		Auth:          auth.NewService(pool, []byte("a key that only this test file uses")),
 		SecureCookies: true,
 	})}

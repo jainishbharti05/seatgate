@@ -5,15 +5,23 @@ import "net/http"
 // The limits of idempotency_keys.key in the database.
 const minKeyLength, maxKeyLength = 8, 255
 
+func idempotencyKey(r *http.Request) (string, error) {
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) < minKeyLength || len(key) > maxKeyLength {
+		return "", invalidRequest("The Idempotency-Key header must have 8 to 255 characters.")
+	}
+	return key, nil
+}
+
 func (s *server) createHold(w http.ResponseWriter, r *http.Request) {
 	eventID, err := pathID(r, "event_id")
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	key := r.Header.Get("Idempotency-Key")
-	if len(key) < minKeyLength || len(key) > maxKeyLength {
-		s.writeError(w, r, invalidRequest("The Idempotency-Key header must have 8 to 255 characters."))
+	key, err := idempotencyKey(r)
+	if err != nil {
+		s.writeError(w, r, err)
 		return
 	}
 	var body struct {

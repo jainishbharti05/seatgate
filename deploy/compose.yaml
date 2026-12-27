@@ -5,9 +5,13 @@ name: seatgate
 x-seatgate: &seatgate
   image: seatgate-api
   build: ../api
-  environment:
+  environment: &environment
     DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
     LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Payments go to the fakepay service below. No Stripe account is needed.
+    STRIPE_API_BASE: http://fakepay:8090
+    STRIPE_SECRET_KEY: sk_test_local
+    STRIPE_WEBHOOK_SECRET: &webhook-secret local-development-only
 
 services:
   postgres:
@@ -47,8 +51,7 @@ services:
     <<: *seatgate
     command: ["api"]
     environment:
-      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      <<: *environment
       SESSION_KEY: ${SESSION_KEY:-local development only, not a secret}
       # localhost has no HTTPS, and Safari then drops secure cookies.
       INSECURE_COOKIES: "true"
@@ -76,12 +79,34 @@ services:
       start_period: 10s
       start_interval: 500ms
 
-  # Ends expired holds every second. Seats still sell if it is stopped.
+  # Ends expired holds every second, processes webhooks and finishes payments.
+  # Without it seats can still be held, but no purchase is confirmed.
   worker:
     <<: *seatgate
     command: ["worker"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+
+  # Stands in for Stripe. It keeps payments in memory, so they are gone after a
+  # restart. Its port is open because a shopper's browser pays there directly.
+  fakepay:
+    image: seatgate-fakepay
+    build: {context: ../api, target: fakepay}
+    ports: ["127.0.0.1:8090:8090"]
+    environment:
+      WEBHOOK_URL: http://web/webhooks/stripe
+      STRIPE_WEBHOOK_SECRET: *webhook-secret
+      MIN_DELAY: ${FAKEPAY_MIN_DELAY:-200ms}
+      MAX_DELAY: ${FAKEPAY_MAX_DELAY:-800ms}
+      DUPLICATE_RATE: ${FAKEPAY_DUPLICATE_RATE:-0.1}
+      DROP_RATE: ${FAKEPAY_DROP_RATE:-0.02}
+      DECLINE_RATE: ${FAKEPAY_DECLINE_RATE:-0}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/healthz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms
 
 volumes:
   postgres-data:
