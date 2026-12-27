@@ -1,0 +1,116 @@
+// The API described in docs/openapi.yaml.
+
+export type User = { id: string; email: string };
+
+export type Event = {
+  id: string;
+  name: string;
+  venue: string;
+  starts_at: string;
+  max_seats_per_hold: number;
+};
+
+export type Seat = { id: number; number: number; state: "available" | "held" | "sold" };
+
+export type Section = {
+  id: number;
+  name: string;
+  price_cents: number;
+  rows: { label: string; seats: Seat[] }[];
+};
+
+export type SeatMap = { event_id: string; sections: Section[] };
+
+export type Hold = {
+  id: string;
+  event_id: string;
+  status: "active" | "paying" | "booked" | "released" | "expired";
+  seat_ids: number[];
+  total_cents: number;
+  expires_at: string;
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details: { hold_id?: string } = {},
+  ) {
+    super(message);
+  }
+}
+
+/** True when we don't know whether the server did what we asked. */
+export function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+const RETRY_DELAYS_MS = [500, 1500];
+
+/**
+ * Sends a request, and sends it again if no clear answer comes back. That is
+ * safe for every call in this file: creating a hold carries an idempotency
+ * key, and the others have the same effect once or many times.
+ */
+async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send<T>(method, path, body, headers);
+    } catch (error) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isUnanswered(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  const response = await fetch("/api" + path, {
+    method,
+    headers: body === undefined ? headers : { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+  learnServerTime(response);
+  if (response.status === 204) return undefined as T;
+  if (response.ok) return (await response.json()) as T;
+
+  // A proxy in between can answer with something that isn't our JSON.
+  const failure = await response.json().then(
+    (json) => json?.error,
+    () => undefined,
+  );
+  throw new ApiError(
+    response.status,
+    failure?.code ?? "unavailable",
+    failure?.message ?? "The service is not answering.",
+    failure?.details,
+  );
+}
+
+let serverAheadMs = 0;
+
+function learnServerTime(response: Response) {
+  const date = Date.parse(response.headers.get("Date") ?? "");
+  // The header has whole seconds, so on average it is half a second behind.
+  if (!Number.isNaN(date)) serverAheadMs = date + 500 - Date.now();
+}
+
+/** The server's clock. A timer must not depend on how the visitor's is set. */
+export const serverNow = () => Date.now() + serverAheadMs;
+
+const id = encodeURIComponent;
+
+export const api = {
+  getSession: () => request<User>("GET", "/session"),
+  signIn: (email: string) => request<User>("POST", "/session", { email }),
+  signOut: () => request<void>("DELETE", "/session"),
+  listEvents: () => request<{ events: Event[] }>("GET", "/events").then((r) => r.events),
+  getEvent: (eventId: string) => request<Event>("GET", `/events/${id(eventId)}`),
+  getSeats: (eventId: string) => request<SeatMap>("GET", `/events/${id(eventId)}/seats`),
+  createHold: (eventId: string, seatIds: number[], idempotencyKey: string) =>
+    request<Hold>("POST", `/events/${id(eventId)}/holds`, { seat_ids: seatIds }, { "Idempotency-Key": idempotencyKey }),
+  getHold: (holdId: string) => request<Hold>("GET", `/holds/${id(holdId)}`),
+  releaseHold: (holdId: string) => request<void>("DELETE", `/holds/${id(holdId)}`),
+};

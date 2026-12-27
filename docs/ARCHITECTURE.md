@@ -118,7 +118,7 @@ The booking request limit is 40 in progress with a short backlog, twice the pool
 
 ## Security basics
 
-- Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Changing requests also go through Go's `http.CrossOriginProtection`.
+- Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Only Docker Compose turns `Secure` off, because localhost has no HTTPS. Changing requests also go through Go's `http.CrossOriginProtection`.
 - Card details go from the browser to Stripe and never reach our server.
 - Webhook signatures are checked against the raw body. Requests larger than 64 KB are rejected.
 - The client IP is taken only from the header our own load balancer sets.
