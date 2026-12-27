@@ -170,7 +170,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/QueueStatus"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404":
-          description: "`not_queued`. The client should join."
+          description: "`not_queued`. The client should join. Or `not_found`, if there is no such event."
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429": {$ref: "#/components/responses/TooMany"}
         "503": {$ref: "#/components/responses/Unavailable"}
@@ -193,7 +193,7 @@ paths:
         - name: X-Admission-Token
           in: header
           required: true
-          description: From the waiting room. Must belong to this user and event. Not checked until the waiting room exists (day 7 of the work plan).
+          description: From the waiting room. Must belong to this user and event.
           schema: {type: string}
       requestBody:
         required: true
@@ -546,7 +546,7 @@ components:
         status: {type: string, enum: [waiting, admitted]}
         position: {type: integer, minimum: 1, description: When waiting}
         queue_length: {type: integer, description: When waiting}
-        estimated_wait_seconds: {type: [integer, "null"], description: "When waiting. Null while the sale has not opened or admissions are paused."}
+        estimated_wait_seconds: {type: integer, description: When waiting. Missing while the sale has not opened or admissions are paused.}
         poll_after_ms: {type: integer, description: When waiting. Wait this long before the next poll.}
         ticket: {type: string, description: When waiting. Send as `X-Queue-Ticket` on later polls.}
         admission_token: {type: string, description: When admitted}

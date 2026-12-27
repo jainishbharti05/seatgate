@@ -26,3 +26,10 @@ LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
 LEFT JOIN holds h ON h.id = c.hold_id
 WHERE s.event_id = @event_id
 ORDER BY sec.position, sec.id, length(s.row_label), s.row_label, s.seat_number;
+
+-- name: OpenQueues :many
+-- The events that people can be waiting for.
+SELECT id, starts_at, sale_starts_at, admit_per_minute
+FROM events
+WHERE lobby_opens_at <= now() AND starts_at > now()
+ORDER BY sale_starts_at, id;

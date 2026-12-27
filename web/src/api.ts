@@ -32,6 +32,18 @@ export type Hold = {
   booking?: { id: string; status: "pending_capture" | "confirmed" | "capture_failed" };
 };
 
+export type QueueStatus =
+  | { status: "admitted"; admission_token: string; admission_expires_at: string }
+  | {
+      status: "waiting";
+      position: number;
+      queue_length: number;
+      /** Missing before the sale opens and while nobody is let in. */
+      estimated_wait_seconds?: number;
+      poll_after_ms: number;
+      ticket: string;
+    };
+
 export type Checkout = { client_secret: string; amount_cents: number; expires_at: string };
 
 export class ApiError extends Error {
@@ -113,8 +125,15 @@ export const api = {
   listEvents: () => request<{ events: Event[] }>("GET", "/events").then((r) => r.events),
   getEvent: (eventId: string) => request<Event>("GET", `/events/${id(eventId)}`),
   getSeats: (eventId: string) => request<SeatMap>("GET", `/events/${id(eventId)}/seats`),
-  createHold: (eventId: string, seatIds: number[], idempotencyKey: string) =>
-    request<Hold>("POST", `/events/${id(eventId)}/holds`, { seat_ids: seatIds }, { "Idempotency-Key": idempotencyKey }),
+  joinQueue: (eventId: string) => request<QueueStatus>("POST", `/events/${id(eventId)}/queue`),
+  pollQueue: (eventId: string, ticket: string) =>
+    request<QueueStatus>("GET", `/events/${id(eventId)}/queue`, undefined, { "X-Queue-Ticket": ticket }),
+  leaveQueue: (eventId: string) => request<void>("DELETE", `/events/${id(eventId)}/queue`),
+  createHold: (eventId: string, seatIds: number[], idempotencyKey: string, admission: string) =>
+    request<Hold>("POST", `/events/${id(eventId)}/holds`, { seat_ids: seatIds }, {
+      "Idempotency-Key": idempotencyKey,
+      "X-Admission-Token": admission,
+    }),
   getHold: (holdId: string) => request<Hold>("GET", `/holds/${id(holdId)}`),
   checkout: (holdId: string, idempotencyKey: string) =>
     request<Checkout>("POST", `/holds/${id(holdId)}/checkout`, undefined, { "Idempotency-Key": idempotencyKey }),

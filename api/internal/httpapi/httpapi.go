@@ -15,6 +15,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
 // requestTimeout covers waiting for a database connection plus all queries.
@@ -22,8 +23,7 @@ const requestTimeout = 5 * time.Second
 
 const maxBodyBytes = 64 << 10
 
-// Events, Holds, Payments, Webhooks and Auth are what this package needs from
-// other packages. In Go the caller declares the interface, and types such as
+// The interfaces below are what this package needs from other packages. In Go the caller declares the interface, and types such as
 // hold.Service satisfy it without mentioning it.
 type Events interface {
 	List(ctx context.Context) ([]event.Event, error)
@@ -52,6 +52,16 @@ type Auth interface {
 	VerifySession(session string) (uuid.UUID, error)
 }
 
+type Queue interface {
+	Join(ctx context.Context, eventID, userID uuid.UUID) (waitroom.Status, error)
+	Poll(ctx context.Context, eventID, userID uuid.UUID, ticket string) (waitroom.Status, error)
+	Leave(ctx context.Context, eventID, userID uuid.UUID) error
+}
+
+type Admissions interface {
+	CheckAdmission(token string, eventID, userID uuid.UUID) error
+}
+
 // Deps is everything the handlers use.
 type Deps struct {
 	Logger   *slog.Logger
@@ -60,6 +70,11 @@ type Deps struct {
 	Payments Payments
 	Webhooks Webhooks
 	Auth     Auth
+	Queue    Queue
+	// Admissions decides who may hold seats. It works while Redis is down.
+	Admissions Admissions
+	// PingPostgres and PingRedis return nil if they get an answer.
+	PingPostgres, PingRedis func(context.Context) error
 	// SecureCookies makes browsers send cookies only over HTTPS.
 	SecureCookies bool
 }
@@ -83,6 +98,7 @@ func New(deps Deps) http.Handler {
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", s.readyz)
 	r.Route("/api", func(r chi.Router) {
 		r.Use(withTimeout(requestTimeout))
 		r.Use(s.refuseOtherSites, limitBody)
@@ -96,6 +112,9 @@ func New(deps Deps) http.Handler {
 			r.Use(s.requireUser)
 			r.Get("/session", s.getSession)
 			r.Delete("/session", s.deleteSession)
+			r.Post("/events/{event_id}/queue", s.joinQueue)
+			r.Get("/events/{event_id}/queue", s.pollQueue)
+			r.Delete("/events/{event_id}/queue", s.leaveQueue)
 			r.Post("/events/{event_id}/holds", s.createHold)
 			r.Get("/holds/{hold_id}", s.getHold)
 			r.Delete("/holds/{hold_id}", s.releaseHold)

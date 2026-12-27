@@ -2,7 +2,7 @@
 
 The waiting room controls how fast people reach the booking endpoints. It protects the system from load and makes the order fair. It does not protect seats from being sold twice. That is Postgres's job, so nothing on this page can cause an oversold seat.
 
-The two Lua scripts below were run against Redis 7.0.15 while planning. Results are at the end.
+The code is in `api/internal/waitroom`. `make test-waitroom` tests it on real Redis and Postgres.
 
 ## What the user goes through
 
@@ -11,7 +11,7 @@ The two Lua scripts below were run against Redis 7.0.15 while planning. Results 
 3. Otherwise they get a position, an estimated wait and a queue ticket. The page polls `GET /api/events/{id}/queue` at the interval the server gives.
 4. When admitted, the poll returns an admission token. The page sends it when creating a hold.
 
-The waiting page is a static file. Only the small poll request reaches the API, and that path uses Redis but not Postgres.
+The waiting page is a static file, which comes in session 8. Until then the event page itself shows the place in line. Only the small poll request reaches the API, and that path uses Redis but not Postgres. Each API instance reads the event from Postgres at most once every 5 seconds, and if Postgres doesn't answer it uses what it read before.
 
 ## Order: random before the sale opens, first come first served after
 
@@ -24,6 +24,8 @@ With a window after opening, nobody can be admitted until it closes, or the firs
 
 **What it achieves.** Being 50 milliseconds faster than everyone else is worth nothing if you are in the lobby, so a script gets no benefit from speed.
 
+**Nobody can draw twice.** The random place is an HMAC of the event id and user id with our secret key. It can't be predicted, but it is always the same for one person. The first design drew a new number for each join, and then someone could have left and joined again until they were at the front.
+
 **What it doesn't achieve.** Someone with 100 accounts gets 100 random places. With email-only sign-in, accounts are free. Per-IP limits slow this down but don't stop it. The README must say so.
 
 ## Redis keys
@@ -32,7 +34,7 @@ All keys for one event share the hash tag `{<event_id>}`, so a script can touch 
 
 | Key | Type | Content |
 | --- | --- | --- |
-| `wr:{e}:queue` | sorted set | user id, scored by place. Lobby users have a random score below 10^9. Later users have the Redis time in milliseconds, which is always larger. |
+| `wr:{e}:queue` | sorted set | user id, scored by place. Lobby users have a random score below 10^9. Later users have the Redis time in milliseconds, which is always larger. People who arrive in the same millisecond are in order of their id. |
 | `wr:{e}:seen` | sorted set | user id, scored by the last time they polled |
 | `wr:{e}:admitted` | sorted set | user id, scored by when their admission expires |
 | `wr:{e}:bucket` | hash | `tokens` and `ts` for the admission rate |
@@ -46,37 +48,9 @@ The user id is the member in every set, so one account can't hold two places. A 
 
 Admission is a token bucket inside a Lua script. Redis runs one script at a time and the script uses Redis's own clock, so any number of workers can call it and the total rate stays the same. No leader is needed.
 
-```lua
--- admit
--- KEYS: queue seen admitted bucket epoch restored pause
-local function admit(now, sale_start, rate, ttl, grace, limit)
-  if now < sale_start or rate <= 0 or redis.call('EXISTS', KEYS[7]) == 1 then return 0 end
-  redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now)
-  local b = redis.call('HMGET', KEYS[4], 'tokens', 'ts')
-  local burst = math.max(1, math.ceil(rate / 60))
-  local tokens = tonumber(b[1]) or burst
-  local ts = tonumber(b[2]) or now
-  tokens = math.min(burst, tokens + math.max(0, now - ts) * rate / 60000)
-  local admitted = 0
-  for _ = 1, limit do
-    if tokens < 1 then break end
-    local head = redis.call('ZPOPMIN', KEYS[1])
-    if #head == 0 then break end
-    local user = head[1]
-    local seen = tonumber(redis.call('ZSCORE', KEYS[2], user) or '0')
-    redis.call('ZREM', KEYS[2], user)
-    if now - seen <= grace then
-      redis.call('ZADD', KEYS[3], now + ttl, user)
-      tokens = tokens - 1
-      admitted = admitted + 1
-    end
-  end
-  redis.call('HSET', KEYS[4], 'tokens', tostring(tokens), 'ts', tostring(now))
-  return admitted
-end
-```
+The script is [admit.lua](../api/internal/waitroom/admit.lua).
 
-The worker calls it every 250 ms with a limit of 500. The bucket holds at most one second of admissions, so a pause can't build up a large burst.
+The worker calls it every 250 ms with a limit of 500. It reads the rates from Postgres each time, so a new rate works at once and nobody is admitted while Postgres is down. The bucket holds at most one second of admissions, so a pause can't build up a large burst.
 
 People who closed the tab would waste places. If someone reaches the front and has not polled for 120 seconds, they are dropped and use no capacity. The grace is that long because browsers slow down timers in background tabs.
 
@@ -84,46 +58,20 @@ People who closed the tab would waste places. If someone reaches the front and h
 
 ## Joining and polling
 
-```lua
--- visit
--- ARGV: user mode random_score sale_start rate ttl grace ticket_epoch ticket_score new_epoch
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-local user, mode = ARGV[1], ARGV[2]
-redis.call('SET', KEYS[5], ARGV[10], 'NX')
-local epoch = redis.call('GET', KEYS[5])
+[visit.lua](../api/internal/waitroom/visit.lua) does both, in this order:
 
-local until_ms = tonumber(redis.call('ZSCORE', KEYS[3], user) or '0')
-if until_ms > now then return {'admitted', tostring(until_ms), '0', '0', epoch} end
+1. Create the epoch if there is none.
+2. If the user is admitted, return that.
+3. If they have no place, use their ticket if Redis has lost its data, or give them a place if they are joining. Otherwise answer that they are not queued.
+4. Note that they were seen.
+5. If they are joining, admit one person if the rate allows it. In a quiet sale that is the person who just joined.
+6. Return their place and the length of the queue.
 
-local score = redis.call('ZSCORE', KEYS[1], user)
-if not score then
-  if ARGV[8] ~= '' and ARGV[8] ~= epoch and redis.call('SADD', KEYS[6], user) == 1 then
-    score = ARGV[9]
-    redis.call('SET', KEYS[7], '1', 'NX', 'PX', 30000)
-  elseif mode == 'join' then
-    score = now < tonumber(ARGV[4]) and ARGV[3] or tostring(now)
-  else
-    return {'not_queued', '0', '0', '0', epoch}
-  end
-  redis.call('ZADD', KEYS[1], score, user)
-end
-redis.call('ZADD', KEYS[2], now, user)
+The Go code puts the `admit` function in front of this and runs both as one script with go-redis `Script.Run`. The worker's script is the same function followed by a call to it.
 
-if mode == 'join' then
-  admit(now, tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6]), tonumber(ARGV[7]), 1)
-  until_ms = tonumber(redis.call('ZSCORE', KEYS[3], user) or '0')
-  if until_ms > now then return {'admitted', tostring(until_ms), '0', '0', epoch} end
-end
-return {'waiting', tostring(score), tostring(redis.call('ZRANK', KEYS[1], user) + 1),
-        tostring(redis.call('ZCARD', KEYS[1])), epoch}
-```
+Joining again returns the existing place, so reloading the page doesn't roll again.
 
-The Go code joins the `admit` function and this body into one script and runs it with go-redis `Script.Run`. The worker's script is the same function followed by a call to it.
-
-`random_score` is a number below 10^9 from Go's `crypto/rand`. It is used only the first time a user joins. Joining again returns the existing place, so reloading the page doesn't roll again.
-
-**Poll interval.** The server sends `poll_after_ms`: 2 seconds when the wait is under a minute, 5 seconds under 5 minutes, otherwise 15 seconds, each with up to 20% random variation. With 5,000 people waiting at 5 seconds, that is about 1,000 small requests per second.
+**Poll interval.** The server sends `poll_after_ms`: 2 seconds when the wait is under a minute, 5 seconds under 5 minutes, otherwise 15 seconds, each with up to 20% added at random. Before the sale opens, the time until then counts as part of the wait. With 5,000 people waiting at 5 seconds, that is about 1,000 small requests per second.
 
 ## Tokens
 
@@ -136,7 +84,7 @@ Both are JWTs signed with HS256 using golang-jwt v5. One service signs and check
 | `sub` | user id | user id |
 | Other claims | `eid` event id, `iat`, `exp` | `eid`, `epoch`, `score`, `iat`, `exp` |
 | Lifetime | 10 minutes from admission | Until one day after the sale opens |
-| Header `kid` | Which key signed it, so keys can be rotated | Same |
+| Header `kid` | Which key signed it. There is one key today. Changing it ends all admissions and tickets, so do that between sales. | Same |
 
 Checks on `POST /holds`, all without a network call:
 
@@ -155,21 +103,26 @@ Checks on `POST /holds`, all without a network call:
 | --- | --- |
 | Redis is unreachable | Join and poll return 503 with `Retry-After`. The page says "Reconnecting, your place is saved". People with an admission token keep buying. Nobody new is admitted. |
 | It restarts with its append-only file (Docker Compose) | Everything comes back except up to the [last second of writes](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Someone who joined in that second joins again near where they were. |
-| It comes back empty (ElastiCache [doesn't support the append-only file](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/ParameterGroups.Engine.html)) | The epoch is new. Each browser's next poll carries its ticket, the epoch differs, and the user goes back in with their old score. Admissions pause for 30 seconds after the first ticket arrives, so early pollers don't jump ahead. |
+| It comes back empty (ElastiCache [doesn't support the append-only file](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/ParameterGroups.Engine.html)) | The epoch is new. Each browser's next poll carries its ticket, the epoch differs, and the user goes back in with their old score. Admissions pause for 30 seconds after the first ticket arrives, so early pollers don't jump ahead. Later tickets don't start the pause again, because stragglers would then stop the sale over and over. |
 
 A ticket works only when its epoch differs from the current one, and once per user per epoch. Without that rule, someone could be admitted, let it expire, and use the old ticket to return to the front every time.
 
 **Known gap.** After a full loss, someone who had been admitted and still has an old ticket can take their old place once more. That gives them one extra turn, never an extra seat. Also, someone brand new who joins in the moment between the loss and the first returning ticket can be admitted right away. The admission rate still applies, so this lets in a few people at most.
 
-## What was tested during planning
+## What is tested
 
-| Test | Result |
+`make test-waitroom` checks these on Redis 8, along with expired, altered and stolen tokens:
+
+| Test | Must be true |
 | --- | --- |
 | First person to join a quiet sale | Admitted at once |
-| 5,000 people join the lobby | 74 ms in total over 50 connections |
-| Does arriving first help? | Of the first 500 arrivals, 46 were in the first 500 places. Pure chance gives about 50. |
-| Joining again | Same place |
-| 4 workers admitting at 600 per minute for 10 seconds | 108 admitted. The limit is 100 plus a starting bucket of 10. |
-| Redis wiped with 4,892 people waiting, who return in random order | Original order fully restored, nobody admitted during the pause |
-| Using an old ticket a second time | Refused |
+| 200 people join the lobby | Arriving first doesn't help |
+| Joining again, or leaving the lobby and joining again | Same place |
+| 4 workers admit at 600 per minute for 5 seconds | No more than the rate plus the starting bucket of 10 |
+| Someone closed the page 2 minutes ago | Dropped, and the next person gets the place |
+| Redis wiped with 400 people waiting, who return in random order | Original order fully restored, nobody admitted during the pause |
+| A straggler returns after the pause | Admissions go on |
+| Using an old ticket a second time, or someone else's | Refused |
+| Redis or Postgres is down | 503 within seconds, or polling goes on without admissions |
 
+During planning, 5,000 people joined the lobby in 74 ms in total over 50 connections, on Redis 7.0.15.

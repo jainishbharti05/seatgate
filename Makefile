@@ -9,10 +9,10 @@ STRIPE_CLI := stripe/stripe-cli:$(STRIPE_CLI_VERSION)
 from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-payments test-crash test-stripe web test-browser load-spike lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser load-spike lint generate scan hooks
 
 help: ## List the commands
-	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: ## Build and start everything on localhost:8080
 	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay
@@ -53,6 +53,9 @@ test-holds: ## Day 2 check: one seat never has two owners (needs Docker)
 
 test-payments: ## Day 4 check: any webhook trouble gives one booking and one capture (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/payment ./internal/fakepay
+
+test-waitroom: ## Day 7 check: the admission rate and the queue order hold (needs Docker)
+	cd api && go test -race -count=1 -v ./internal/waitroom
 
 test-crash: ## Day 5 check: kill the api and the worker at every step of a payment (needs Docker)
 	cd api && go test -race -count=1 -v -run TestCrash ./cmd/seatgate

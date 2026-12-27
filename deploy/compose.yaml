@@ -7,6 +7,7 @@ x-seatgate: &seatgate
   build: ../api
   environment: &environment
     DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+    REDIS_URL: redis://redis:6379/0
     LOG_LEVEL: ${LOG_LEVEL:-info}
     # Payments go to the fakepay service below. No Stripe account is needed.
     STRIPE_API_BASE: http://fakepay:8090
@@ -30,10 +31,13 @@ services:
       timeout: 2s
       retries: 30
 
-  # The api doesn't use it yet. Rate limits and the waiting room will.
+  # Holds the waiting room. It writes every change to a file, so the queue
+  # survives a restart except for the last second.
   redis:
     image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
     ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis-data:/data"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -56,10 +60,12 @@ services:
     environment:
       <<: *environment
       SESSION_KEY: ${SESSION_KEY:-local development only, not a secret}
+      TOKEN_KEY: ${TOKEN_KEY:-also for local development, not a secret}
       # localhost has no HTTPS, and Safari then drops secure cookies.
       INSECURE_COOKIES: "true"
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -84,13 +90,15 @@ services:
       start_period: 10s
       start_interval: 500ms
 
-  # Ends expired holds every second, processes webhooks and finishes payments.
-  # Without it seats can still be held, but no purchase is confirmed.
+  # Admits people from the waiting room, ends expired holds, processes webhooks
+  # and finishes payments. Without it seats can still be held by people who were
+  # admitted, but no purchase is confirmed.
   worker:
     <<: *seatgate
     command: ["worker"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
 
   # Stands in for Stripe. It keeps payments in memory, so they are gone after a
   # restart. Its port is open because a shopper's browser pays there directly.
@@ -115,3 +123,4 @@ services:
 
 volumes:
   postgres-data:
+  redis-data:

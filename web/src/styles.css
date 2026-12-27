@@ -148,6 +148,8 @@ h1 {
   background: var(--paper);
   border-radius: 4px;
 }
+.ticket p + p { margin-top: 8px; }
+.ticket p + .action { margin-top: 16px; }
 .ticket h2 { font-size: 1.25rem; line-height: 1.2; margin-bottom: 8px; }
 .countdown {
   font-size: 4.5rem;

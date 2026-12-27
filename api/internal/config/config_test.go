@@ -25,22 +25,25 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 	cfg, err := config.Load(env(map[string]string{
 		"DATABASE_URL": "postgres://x", "HTTP_ADDR": ":9000", "LOG_LEVEL": "debug",
 		"SESSION_KEY": "12345678901234567890123456789012", "INSECURE_COOKIES": "true",
+		"REDIS_URL": "redis://x", "TOKEN_KEY": "abcdefghijklmnopqrstuvwxyz123456",
 		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
 		DatabaseURL: "postgres://x", HTTPAddr: ":9000", LogLevel: slog.LevelDebug,
-		SessionKey:      []byte("12345678901234567890123456789012"),
+		RedisURL:   "redis://x",
+		SessionKey: []byte("12345678901234567890123456789012"), TokenKey: []byte("abcdefghijklmnopqrstuvwxyz123456"),
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 	}, cfg)
 }
 
 func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := config.Load(env(map[string]string{
-		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "INSECURE_COOKIES": "maybe",
+		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
+	require.ErrorContains(t, err, "TOKEN_KEY")
 	require.ErrorContains(t, err, "INSECURE_COOKIES")
 	require.ErrorContains(t, err, "LOG_LEVEL")
 }

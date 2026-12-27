@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
@@ -26,6 +28,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
 
@@ -40,6 +43,8 @@ const (
 	cleanupInterval = time.Hour
 	auditInterval   = time.Hour
 	paymentInterval = 250 * time.Millisecond
+	admitInterval   = 250 * time.Millisecond
+	expiryInterval  = time.Minute
 )
 
 // main only connects run to the real process. run returns errors instead of
@@ -76,14 +81,23 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 // runWorker runs the background jobs until ctx is cancelled. Several workers
 // can run at the same time.
 func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	if cfg.StripeSecretKey == "" {
-		return errors.New("STRIPE_SECRET_KEY is required")
+	if err := errors.Join(
+		required("REDIS_URL", cfg.RedisURL != ""),
+		required("STRIPE_SECRET_KEY", cfg.StripeSecretKey != ""),
+	); err != nil {
+		return err
 	}
 	pool, err := store.NewPool(ctx, cfg.DatabaseURL, workerPoolSize)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	rdb, err := connectRedis(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer rdb.Close()
+	admitter := waitroom.NewAdmitter(rdb, pool)
 	holds := hold.NewService(pool)
 	payments := payment.NewService(pool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger)
 
@@ -98,6 +112,8 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 			return err
 		})
 	})
+	jobs.Go(func() { worker.Every(ctx, logger, "admit people", admitInterval, admitter.Admit) })
+	jobs.Go(func() { worker.Every(ctx, logger, "set expiry of queues", expiryInterval, admitter.SetExpiry) })
 	jobs.Go(func() {
 		worker.Every(ctx, logger, "delete old idempotency keys", cleanupInterval, func(ctx context.Context) error {
 			deleted, err := idempotency.DeleteOld(ctx, pool)
@@ -125,18 +141,14 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	var missing []error
-	if len(cfg.SessionKey) == 0 {
-		missing = append(missing, errors.New("SESSION_KEY is required"))
-	}
-	if cfg.StripeSecretKey == "" {
-		missing = append(missing, errors.New("STRIPE_SECRET_KEY is required"))
-	}
-	if cfg.StripeWebhookSecret == "" {
-		missing = append(missing, errors.New("STRIPE_WEBHOOK_SECRET is required"))
-	}
-	if len(missing) > 0 {
-		return errors.Join(missing...)
+	if err := errors.Join(
+		required("REDIS_URL", cfg.RedisURL != ""),
+		required("SESSION_KEY", len(cfg.SessionKey) > 0),
+		required("TOKEN_KEY", len(cfg.TokenKey) > 0),
+		required("STRIPE_SECRET_KEY", cfg.StripeSecretKey != ""),
+		required("STRIPE_WEBHOOK_SECRET", cfg.StripeWebhookSecret != ""),
+	); err != nil {
+		return err
 	}
 	// Separate pools, so people looking at the seat map can't use up the
 	// connections that bookings need.
@@ -150,20 +162,53 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer readPool.Close()
+	rdb, err := connectRedis(cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer rdb.Close()
+	tokens := waitroom.NewTokens(cfg.TokenKey)
 
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}
 	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
-		Logger:        logger,
-		Events:        event.NewService(readPool),
-		Holds:         hold.NewService(bookingPool),
-		Payments:      payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
-		Webhooks:      payment.NewInbox(readPool, cfg.StripeWebhookSecret),
-		Auth:          auth.NewService(readPool, cfg.SessionKey),
+		Logger:   logger,
+		Events:   event.NewService(readPool),
+		Holds:    hold.NewService(bookingPool),
+		Payments: payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
+		Webhooks: payment.NewInbox(readPool, cfg.StripeWebhookSecret),
+		Auth:     auth.NewService(readPool, cfg.SessionKey),
+		// With the booking pool, because joining must not wait behind the seat
+		// map. It reads each event once every few seconds.
+		Queue:         waitroom.NewRoom(rdb, bookingPool, tokens, logger),
+		Admissions:    tokens,
+		PingPostgres:  bookingPool.Ping,
+		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		SecureCookies: cfg.SecureCookies,
 	}))
+}
+
+// required returns an error that names a missing setting.
+func required(name string, set bool) error {
+	if set {
+		return nil
+	}
+	return fmt.Errorf("%s is required", name)
+}
+
+func connectRedis(cfg config.Config, logger *slog.Logger) (*redis.Client, error) {
+	redis.SetLogger(redisLogger{logger})
+	return waitroom.Connect(cfg.RedisURL)
+}
+
+// redisLogger turns the messages of the Redis library into our log format. They
+// are for debugging, because a failed command also returns an error.
+type redisLogger struct{ logger *slog.Logger }
+
+func (l redisLogger) Printf(ctx context.Context, format string, v ...any) {
+	l.logger.DebugContext(ctx, "redis library", "message", fmt.Sprintf(format, v...))
 }
 
 // serve answers requests until ctx is cancelled, then stops accepting new
