@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In the first load test, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). The waiting room comes next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In the first load test, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. A proper waiting page and live seat updates come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -37,6 +37,8 @@ make lint
 ```
 
 `make test-holds` is the proof that a seat never has two owners. It lets 500 users ask for the same seat at once, then has 300 users hold, buy, cancel and abandon seats for 20 seconds. The same load also runs against a version that is broken on purpose, and must catch it overselling.
+
+`make test-waitroom` is the proof that the line is fair and can't be skipped. Four workers together keep to one admission rate, and when Redis loses everything, people come back in random order and still get their old places.
 
 `make test-payments` is the proof that one purchase gives one booking and one charge. It delivers Stripe's webhooks twice, out of order or never, makes Stripe fail at each step, and lets the hold end at the worst moment. `make test-crash` goes further and kills the api and the worker at every step of a payment, then starts new ones and checks the same.
 

@@ -20,7 +20,7 @@ seatgate/
     internal/
       fakepay/            that server, which the Go tests also use directly
       idempotency/        runs a request once per key and replays its result
-      testdb/             starts Postgres in a container for tests
+      testdb/             starts Postgres and Redis in containers for tests
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
       auth/               session cookies

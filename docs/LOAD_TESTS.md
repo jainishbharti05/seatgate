@@ -25,7 +25,13 @@ The goal of 150 ms for the p95 of a hold is met except with 2,000 shoppers on th
 
 With 2,000 shoppers the cloud machine is out of CPU. The laptop has enough, so its limit is still unknown. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
 
-Two parts of the plan address this. With server-sent events (session 8), each api instance reads the seat map 4 times a second, however many people watch. The waiting room (day 7) limits how many people shop at once.
+Two parts of the plan address this. With server-sent events (session 8), each api instance reads the seat map 4 times a second, however many people watch. The waiting room limits how many people shop at once, which the `sale` scenario will measure (session 8).
+
+## `spike` with the waiting room in the path
+
+Since day 7 a hold needs an admission token, so every shopper joins the queue first. The event admits 100,000 people a minute, so nobody waits. This run shows what the extra step costs, not what a waiting room gains.
+
+Cloud machine, 1,000 shoppers, one run on 2026-12-27, commit 032274c: no seat sold twice, 499 sold, none of 36,083 requests failed. Joining took 1.8 / 54 / 90 ms (p50 / p95 / p99) and holding seats 4 / 51 / 107 ms, about the same as before.
 
 ## Pool sizes
 

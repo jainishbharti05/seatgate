@@ -42,11 +42,11 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Audit:** money is taken behind the back of the service, and the audit must refund it, once, and leave good payments alone.
 
-**Waiting room:** the checks listed in [WAITING_ROOM.md](WAITING_ROOM.md), plus expired, altered, wrong-user and wrong-event tokens.
+**Waiting room** (`make test-waitroom`)**:** the checks listed in [WAITING_ROOM.md](WAITING_ROOM.md), plus expired, altered, wrong-user and wrong-event tokens.
 
 **HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
 
-**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time.
+**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, or leave the line.
 
 **Real Stripe:** `make test-stripe` makes the same calls to `fakepay` and to the Stripe sandbox, and expects the same answers. It covers create, decline, 3D Secure, capture, cancel, refund and list. The sandbox half is run by hand with the key from `.env`. It is not in CI, so no key is stored on GitHub. Stripe's own card form is tried by hand after `make up-stripe`.
 
@@ -58,14 +58,14 @@ k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandb
 
 | Scenario | Setup | Question it answers |
 | --- | --- | --- |
-| `spike` | All users arrive in 10 seconds. Admission is effectively unlimited. 500 seats. | Do bookings stay correct when nothing protects them? |
+| `spike` | All users arrive in 10 seconds. The waiting room admits 100,000 people a minute, which is no limit here. 500 seats. | Do bookings stay correct when nothing protects them? |
 | `sale` | The same users with a lobby and an admission rate of 1,500 per minute | Does the waiting room keep latency flat? |
 | `limits` | A few users going far too fast | Do rate limits and 429 work? |
 | `watchers` | A small Go program holding 5,000 seat map streams, since stock k6 has no server-sent events client | Does the live map affect bookings? |
 
 Each virtual user signs in, queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
 
-In `spike`, holds last 20 seconds and payments 60, instead of 5 and 10 minutes. Abandoned seats then come back while people still look for them, and a run takes about 2 minutes. `spike` has no queue or tokens, because it is the test without protection.
+In `spike`, holds last 20 seconds and payments 60, instead of 5 and 10 minutes. Abandoned seats then come back while people still look for them, and a run takes about 2 minutes. Shoppers in `spike` pass through the waiting room, because a hold needs an admission token, but it lets everyone in at once. It is still the test without protection.
 
 Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest` then waits until all payments are finished and compares those notes with Postgres and `fakepay`.
 

@@ -10,7 +10,7 @@ Pure first come first served rewards the fastest script. The queue must handle t
 
 ## Decision
 
-A Redis sorted set per event. People who join in the lobby before the sale opens get a random place. Later arrivals queue in order behind them. A token bucket in a Lua script controls the admission rate. A signed ticket lets people recover their place if Redis loses its data. Details are in [WAITING_ROOM.md](../WAITING_ROOM.md).
+A Redis sorted set per event. People who join in the lobby before the sale opens get a random place, always the same one for the same person. Later arrivals queue in order behind them. A token bucket in a Lua script controls the admission rate. A signed ticket lets people recover their place if Redis loses its data. Details are in [WAITING_ROOM.md](../WAITING_ROOM.md).
 
 ## Alternatives
 
