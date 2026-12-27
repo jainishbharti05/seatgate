@@ -1,0 +1,174 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"uuid"
+
+	"github.com/pb33f/libopenapi"
+	validator "github.com/pb33f/libopenapi-validator"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
+	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+)
+
+const demoEvent = "00000000-0000-4000-8000-000000000001"
+
+func TestGetSeatsMatchesTheOpenAPIFile(t *testing.T) {
+	pool := testdb.Pool(t)
+	seed, err := os.ReadFile("../../db/seed.sql")
+	require.NoError(t, err)
+	_, err = pool.Exec(t.Context(), string(seed))
+	require.NoError(t, err)
+	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(pool))
+
+	req, res := get(t, api, "/api/events/"+demoEvent+"/seats")
+	require.Equal(t, http.StatusOK, res.Code)
+	requireMatchesOpenAPI(t, req, res)
+
+	var body event.SeatMap
+	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
+	seats := 0
+	for _, section := range body.Sections {
+		for _, row := range section.Rows {
+			seats += len(row.Seats)
+		}
+	}
+	require.Equal(t, 500, seats)
+}
+
+func TestUnknownOrMalformedEventIsNotFound(t *testing.T) {
+	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(testdb.Pool(t)))
+
+	req, res := get(t, api, "/api/events/"+uuid.New().String()+"/seats")
+	requireError(t, res, http.StatusNotFound, "not_found")
+	requireMatchesOpenAPI(t, req, res)
+
+	_, res = get(t, api, "/api/events/not-a-uuid/seats")
+	requireError(t, res, http.StatusNotFound, "not_found")
+}
+
+func TestUnreachablePostgresIsUnavailable(t *testing.T) {
+	pool, err := store.NewPool(t.Context(), "postgres://seatgate@127.0.0.1:1/seatgate", 1)
+	require.NoError(t, err)
+	defer pool.Close()
+	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(pool))
+
+	_, res := get(t, api, "/api/events/"+demoEvent+"/seats")
+	requireError(t, res, http.StatusServiceUnavailable, "unavailable")
+	require.NotEmpty(t, res.Header().Get("Retry-After"))
+}
+
+// events is a stand-in for failures that a real database can't produce on request.
+type events func(context.Context) (event.SeatMap, error)
+
+func (f events) SeatMap(ctx context.Context, _ uuid.UUID) (event.SeatMap, error) { return f(ctx) }
+
+func TestUnexpectedErrorsAreLoggedButNotShown(t *testing.T) {
+	cases := map[string]events{
+		"error": func(context.Context) (event.SeatMap, error) { return event.SeatMap{}, errors.New("secret detail") },
+		"panic": func(context.Context) (event.SeatMap, error) { panic("secret detail") },
+	}
+	for name, failure := range cases {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			api := httpapi.New(slog.New(slog.NewJSONHandler(&logs, nil)), failure)
+
+			_, res := get(t, api, "/api/events/"+demoEvent+"/seats")
+			requestID := requireError(t, res, http.StatusInternalServerError, "internal")
+			require.NotContains(t, res.Body.String(), "secret detail")
+			require.Contains(t, logs.String(), "secret detail")
+			require.Contains(t, logs.String(), requestID)
+		})
+	}
+}
+
+func TestRequestsHaveADeadline(t *testing.T) {
+	api := httpapi.New(slog.New(slog.DiscardHandler), events(func(ctx context.Context) (event.SeatMap, error) {
+		_, ok := ctx.Deadline()
+		require.True(t, ok)
+		return event.SeatMap{}, context.DeadlineExceeded
+	}))
+	_, res := get(t, api, "/api/events/"+demoEvent+"/seats")
+	requireError(t, res, http.StatusServiceUnavailable, "unavailable")
+}
+
+func TestUnknownRoutesUseTheErrorFormat(t *testing.T) {
+	api := httpapi.New(slog.New(slog.DiscardHandler), nil)
+
+	_, res := get(t, api, "/api/nothing")
+	requireError(t, res, http.StatusNotFound, "not_found")
+
+	res = httptest.NewRecorder()
+	api.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/api/events/"+demoEvent+"/seats", nil))
+	requireError(t, res, http.StatusMethodNotAllowed, "method_not_allowed")
+}
+
+func TestHealthz(t *testing.T) {
+	_, res := get(t, httpapi.New(slog.New(slog.DiscardHandler), nil), "/healthz")
+	require.Equal(t, http.StatusOK, res.Code)
+}
+
+func TestEachRequestIsLoggedOnce(t *testing.T) {
+	var logs bytes.Buffer
+	api := httpapi.New(slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+	_, res := get(t, api, "/api/nothing")
+
+	var line map[string]any
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &line), "want exactly one JSON line")
+	require.Equal(t, "GET", line["method"])
+	require.Equal(t, "/api/nothing", line["path"])
+	require.EqualValues(t, http.StatusNotFound, line["status"])
+	require.Equal(t, res.Header().Get("X-Request-Id"), line["request_id"])
+	require.Contains(t, line, "duration_ms")
+}
+
+func get(t *testing.T, api http.Handler, path string) (*http.Request, *httptest.ResponseRecorder) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+path, nil)
+	res := httptest.NewRecorder()
+	api.ServeHTTP(res, req)
+	return req, res
+}
+
+// requireError checks the shape shared by all errors and returns the request id.
+func requireError(t *testing.T, res *httptest.ResponseRecorder, status int, code string) string {
+	t.Helper()
+	require.Equal(t, status, res.Code)
+	require.Equal(t, "application/json", res.Header().Get("Content-Type"))
+	var body struct {
+		Error struct {
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			RequestID string `json:"request_id"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
+	require.Equal(t, code, body.Error.Code)
+	require.NotEmpty(t, body.Error.Message)
+	require.NotEmpty(t, body.Error.RequestID)
+	require.Equal(t, res.Header().Get("X-Request-Id"), body.Error.RequestID)
+	return body.Error.RequestID
+}
+
+func requireMatchesOpenAPI(t *testing.T, req *http.Request, res *httptest.ResponseRecorder) {
+	t.Helper()
+	spec, err := os.ReadFile("../../../docs/openapi.yaml")
+	require.NoError(t, err)
+	doc, err := libopenapi.NewDocument(spec)
+	require.NoError(t, err)
+	v, errs := validator.NewValidator(doc)
+	require.Empty(t, errs)
+	ok, problems := v.ValidateHttpResponse(req, res.Result())
+	require.True(t, ok, "%v", problems)
+}

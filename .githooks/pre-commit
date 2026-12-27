@@ -1,0 +1,4 @@
+#!/bin/sh
+# Enabled by `make hooks`. Refuses a commit when a staged change has a secret.
+exec docker run --rm -v "$(git rev-parse --show-toplevel):/repo" \
+	ghcr.io/gitleaks/gitleaks:v8.30.1 git --staged --redact --no-banner /repo
