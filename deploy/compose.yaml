@@ -1,0 +1,60 @@
+# Local development. The passwords here protect nothing, and every port is
+# reachable only from this machine.
+name: seatgate
+
+x-seatgate: &seatgate
+  image: seatgate-api
+  build: ../api
+  environment:
+    DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: seatgate
+      POSTGRES_PASSWORD: seatgate
+      POSTGRES_DB: seatgate
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql"] # since version 18, not .../data
+    healthcheck:
+      # Over TCP, because the temporary server used for first-time setup
+      # listens only on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "seatgate"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # The api doesn't use it yet. Rate limits and the waiting room will.
+  redis:
+    image: redis:8-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Runs once and exits. The api starts only if it succeeded.
+  migrate:
+    <<: *seatgate
+    command: ["migrate"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *seatgate
+    command: ["api"]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms
+
+volumes:
+  postgres-data:

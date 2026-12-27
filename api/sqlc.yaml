@@ -1,0 +1,20 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: db/migrations
+    queries: db/queries
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        overrides:
+          # Use Go's own types where sqlc would pick pgx wrapper types.
+          - db_type: uuid
+            go_type: {import: uuid, type: UUID}
+          - db_type: timestamptz
+            go_type: {import: time, type: Time}
+          - db_type: timestamptz
+            nullable: true
+            go_type: {import: time, type: Time, pointer: true}

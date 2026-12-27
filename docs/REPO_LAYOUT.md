@@ -8,6 +8,7 @@ seatgate/
   .env.example
   .gitignore
   .github/workflows/      ci.yml (tests), loadtest.yml (started by hand)
+  .githooks/              pre-commit secret scan, turned on with `make hooks`
   api/
     go.mod                module github.com/jainishbharti05/seatgate/api
     Dockerfile
@@ -16,6 +17,7 @@ seatgate/
       seatgate/           main.go: "api", "worker" and "migrate" commands
       fakepay/            Stripe-shaped test server
     internal/
+      testdb/             starts Postgres in a container for tests
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
       auth/               session cookies
@@ -30,6 +32,7 @@ seatgate/
       store/              sqlc output and transaction helper
       lockbench/          Redis-lock versions, build tag "lockbench"
     db/
+      seed.sql            the demo event
       migrations/         goose SQL files
       queries/            SQL that sqlc reads
   web/                    React, TypeScript, Vite
