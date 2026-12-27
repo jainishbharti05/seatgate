@@ -9,6 +9,7 @@ require (
 	github.com/pb33f/libopenapi-validator v0.17.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/stretchr/testify v1.12.1
+	github.com/stripe/stripe-go/v87 v87.3.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	golang.org/x/sync v0.25.0
 )
@@ -61,6 +62,7 @@ require (
 	github.com/pb33f/ordered-map/v2 v2.3.2 // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/shirou/gopsutil/v4 v4.26.6 // indirect
+	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/testcontainers/testcontainers-go v0.45.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect

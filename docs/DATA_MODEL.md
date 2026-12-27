@@ -98,7 +98,8 @@ CREATE TABLE payments (
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
     last_error      text,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    updated_at      timestamptz NOT NULL DEFAULT now()
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    key_version     integer NOT NULL DEFAULT 0 -- the end of the Stripe idempotency key
 );
 -- The payment worker reads only unfinished rows.
 CREATE INDEX payments_work_idx ON payments (next_attempt_at)
@@ -353,14 +354,17 @@ UPDATE payments
 SET provider_ref = @provider_ref, status = 'requires_payment', updated_at = now()
 WHERE id = @id AND status = 'creating';
 
--- name: SetPaymentRef :exec
-UPDATE payments SET provider_ref = @provider_ref, updated_at = now()
-WHERE id = @id AND provider_ref IS NULL;
+-- name: CancelLatePayment :execrows
+UPDATE payments
+SET provider_ref = @provider_ref, status = 'cancel_pending', next_attempt_at = now(), updated_at = now()
+WHERE id = @id AND provider_ref IS NULL AND status IN ('cancel_pending', 'canceled');
 ```
 
 A hold can enter `paying` only once, so the extension happens only once. The longest anyone can keep seats without paying is `hold_seconds + payment_seconds`, 15 minutes by default.
 
-If `SetPaymentCreated` changes no row, the hold ended while Stripe was creating the PaymentIntent. `SetPaymentRef` then records the reference so the worker can cancel it.
+If `SetPaymentCreated` changes no row, either the other process was faster and stored the same reference, or the hold ended while Stripe was creating the PaymentIntent. In the second case `CancelLatePayment` records the reference so the worker can cancel it, even if the worker had already marked the payment `canceled` because there was nothing to cancel yet.
+
+The browser only ever gets the client secret of the PaymentIntent stored in `provider_ref`. If an error from Stripe leads to a second PaymentIntent, nobody can pay the one that isn't stored.
 
 ## Confirming a booking
 
@@ -407,6 +411,7 @@ What the code does with the locked hold:
 | `paying` | Book it, even if `expires_at` has just passed. Nobody else can own the seats until the hold's status changes, and we hold its lock. |
 | `booked` | Duplicate event. Commit and do nothing. |
 | `expired`, `released` | The seats are gone. Make sure the payment is `cancel_pending`. No money has been taken. |
+| `paying`, but the amount or currency is wrong | Release the hold, which cancels the payment, and log an error. |
 | `active` | Impossible, because a payment only exists after checkout. Log an error. |
 
 ### Why this is safe
@@ -456,13 +461,55 @@ WHERE id = @id AND status = 'cancel_pending';
 | `requires_payment` | Ask Stripe for the current state. If authorized, confirm the booking. This is what covers a dead webhook endpoint. |
 | `capture_pending` | Capture. On success, `MarkCaptured`. |
 | `cancel_pending` | Cancel the PaymentIntent. On success, `MarkCanceled`. |
-| `refund_pending` | Refund. Only reachable through the audit below. |
+| `refund_pending` | Refund. Reached when a cancel finds that the money was already taken, for example by hand in the dashboard. The hourly audit will use it too. |
 
-If a capture is refused for good, for example because the authorization was voided, one transaction locks the hold, sets the payment to `failed` and the booking to `capture_failed`, deletes its `booking_seats`, clears `live` on its claims and sets the hold to `released`.
+**An error never decides anything.** A call that fails may still have worked. So after any error from a capture or cancel, the worker reads the PaymentIntent, and only its status decides what happens.
+
+**Which idempotency key to use next.** Stripe stores its answer under the key, even a 500, and would only repeat it. So after an answer that says no, `RecordPaymentFailure` raises `key_version`, which gives the next attempt a new key. If no answer came back, or a 409 or 429, the same key is used again.
+
+```sql
+-- name: RecordPaymentFailure :exec
+UPDATE payments
+SET last_error = @last_error,
+    key_version = @key_version,
+    next_attempt_at = now() + interval '5 seconds',
+    updated_at = now()
+WHERE id = @id AND status = @status AND key_version <= @key_version;
+```
+
+If a capture is refused for good, for example because the authorization was voided, `FailCapture` runs in a transaction that has locked the hold. It sets the payment to `failed` and the booking to `capture_failed`, deletes its `booking_seats`, clears `live` on its claims and sets the hold to `released`. If the PaymentIntent could still be paid, it is canceled first.
+
+```sql
+-- name: LockHold :one
+SELECT id FROM holds WHERE id = @hold_id FOR UPDATE;
+
+-- name: FailCapture :one
+WITH failed AS (
+    UPDATE payments p SET status = 'failed', last_error = @last_error, updated_at = now()
+    WHERE p.id = @id AND p.status = 'capture_pending'
+    RETURNING p.hold_id
+), booking AS (
+    UPDATE bookings b SET status = 'capture_failed'
+    FROM failed f WHERE b.hold_id = f.hold_id AND b.status = 'pending_capture'
+    RETURNING b.id
+), unsold AS (
+    DELETE FROM booking_seats bs USING booking b WHERE bs.booking_id = b.id
+    RETURNING bs.seat_id
+), freed AS (
+    UPDATE seat_claims c SET live = false
+    FROM failed f WHERE c.hold_id = f.hold_id AND c.live
+    RETURNING c.seat_id
+), released AS (
+    UPDATE holds h SET status = 'released', closed_at = now()
+    FROM failed f WHERE h.id = f.hold_id AND h.status = 'booked'
+    RETURNING h.id
+)
+SELECT count(*) FROM released;
+```
 
 ## Webhook inbox
 
-The handler checks the signature, stores the event and returns 200. A worker does the rest.
+The handler checks the signature, stores the event and returns 200. A worker does the rest. Only the two event types that lead to a booking are stored, and only the five fields we use, because the full event contains the client secret.
 
 ```sql
 -- name: InsertWebhookEvent :execrows
@@ -488,7 +535,7 @@ UPDATE webhook_events SET processed_at = now() WHERE event_id = @event_id;
 
 ## Seat map
 
-A hold that has expired but has not been swept already shows as available, because a request for that seat would succeed.
+A hold that has expired but has not been swept already shows as available, because a request for that seat would succeed. `GET /api/holds/{id}` is stricter. A hold in `paying` shows as `expired` only once it has really ended, because until then its payment can still win.
 
 ```sql
 -- name: SeatStates :many
@@ -546,4 +593,4 @@ The SQL was extracted from this page, turned into Go code with sqlc, and run wit
 | 50 parallel requests with the same idempotency key | One hold, and all 50 got the same id. |
 | Seat map query | 0.7 ms for 500 seats, 11.6 ms for 20,000. |
 
-This was throwaway code to check the design. The real tests are in [TESTING.md](TESTING.md). Not tested yet: permanent capture failure, the payment worker's lease recovery, and other Postgres versions.
+This was throwaway code to check the design. The real tests are in [TESTING.md](TESTING.md). They run on Postgres 18 and also cover what planning left out: permanent capture failure and the payment worker's lease recovery.

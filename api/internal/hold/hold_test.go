@@ -116,9 +116,9 @@ func TestABookedHoldStaysBooked(t *testing.T) {
 	user := newUser(t, pool)
 	h, err := holds.Create(t.Context(), eventID, user, seats)
 	require.NoError(t, err)
-	bought, err := buy(t.Context(), pool, h.ID)
+	result, err := newTill(t, pool, 0).buy(t.Context(), user, h.ID, 0)
 	require.NoError(t, err)
-	require.True(t, bought)
+	require.Equal(t, confirmed, result)
 	expire(t, pool, h.ID)
 
 	require.ErrorIs(t, holds.Release(t.Context(), user, h.ID), hold.ErrAlreadyBooked)
@@ -159,18 +159,18 @@ func TestEveryWayAHoldEndsFreesTheSeatAndCancelsThePayment(t *testing.T) {
 			user := newUser(t, pool)
 			h, err := holds.Create(t.Context(), eventID, user, seats)
 			require.NoError(t, err)
-			exec(t, pool, `UPDATE holds SET status = 'paying' WHERE id = $1`, h.ID)
-			exec(t, pool, `INSERT INTO payments (hold_id, amount_cents, currency, status)
+			testdb.Exec(t, pool, `UPDATE holds SET status = 'paying' WHERE id = $1`, h.ID)
+			testdb.Exec(t, pool, `INSERT INTO payments (hold_id, amount_cents, currency, status)
 				VALUES ($1, $2, 'usd', 'requires_payment')`, h.ID, h.TotalCents)
 
 			way.end(t, pool, holds, h, user)
 
 			requireStatus(t, pool, h.ID, way.status)
-			require.Zero(t, queryOne[int](t, pool,
+			require.Zero(t, testdb.QueryOne[int](t, pool,
 				`SELECT count(*) FROM seat_claims WHERE hold_id = $1 AND live`, h.ID))
-			require.Equal(t, "cancel_pending", queryOne[string](t, pool,
+			require.Equal(t, "cancel_pending", testdb.QueryOne[string](t, pool,
 				`SELECT status FROM payments WHERE hold_id = $1`, h.ID))
-			requireCleanAudits(t, pool)
+			testdb.RequireCleanAudits(t, pool)
 		})
 	}
 }
@@ -183,9 +183,9 @@ func TestSweepClearsABacklogAndKeepsLiveHolds(t *testing.T) {
 	require.NoError(t, err)
 	// More than one batch, as after a worker was down for a while.
 	const backlog = 1201
-	exec(t, pool, `INSERT INTO holds (event_id, user_id, total_cents, expires_at)
+	testdb.Exec(t, pool, `INSERT INTO holds (event_id, user_id, total_cents, expires_at)
 		SELECT $1, u, 5000, now() - interval '1 minute' FROM unnest($2::uuid[]) u`,
-		eventID, newUsers(t, pool, backlog))
+		eventID, testdb.NewUsers(t, pool, backlog))
 
 	swept, err := holds.Sweep(t.Context())
 	require.NoError(t, err)

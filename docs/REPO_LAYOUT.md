@@ -15,8 +15,10 @@ seatgate/
     sqlc.yaml
     cmd/
       seatgate/           main.go: "api", "worker" and "migrate" commands
-      fakepay/            Stripe-shaped test server
+      fakepay/            runs the Stripe-shaped test server
     internal/
+      fakepay/            that server, which the Go tests also use directly
+      idempotency/        runs a request once per key and replays its result
       testdb/             starts Postgres in a container for tests
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
@@ -49,7 +51,7 @@ seatgate/
 
 - **`internal/`** is enforced by the compiler. Code outside `api/` can't import it, so nothing here becomes a public library by accident.
 - **Packages are named after what they do** (`hold`, `payment`), not after layers (`controllers`, `services`). In Go you call `hold.Create`, so the package name is part of the name.
-- **Interfaces live with the code that uses them and stay small.** `payment` defines the few Stripe calls it needs. This is the reverse of Java, where the implementer declares the interface. In Go a type satisfies an interface without saying so.
+- **Interfaces live with the code that uses them and stay small.** `httpapi` defines the few calls it needs from `hold` and `payment`. This is the reverse of Java, where the implementer declares the interface. In Go a type satisfies an interface without saying so.
 - **No dependency injection framework.** `main.go` creates the pools and passes them to constructors.
 - **`context.Context` is the first argument** of anything that does I/O. It carries timeouts and cancellation, so when a browser disconnects, its query stops.
 - **Errors are returned values.** Known cases such as `hold.ErrSeatTaken` are checked with `errors.Is` and turned into HTTP codes in one place.

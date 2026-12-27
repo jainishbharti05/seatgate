@@ -270,6 +270,8 @@ paths:
       description: |
         No admission token is needed. The user's own unexpired hold is the permission.
         Repeating the call for a hold that is already `paying` returns the same payment.
+        Once the hold has been booked or has ended, even a repeated key gets 409 or 410,
+        because a payment for it could no longer be made.
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       responses:
         "200":
@@ -277,7 +279,9 @@ paths:
           headers:
             Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
           content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/CrossOrigin"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409":
           description: "`already_booked`"
@@ -386,7 +390,9 @@ paths:
       tags: [system]
       operationId: stripeWebhook
       summary: Receive Stripe events
-      description: Checks the signature on the raw body, stores the event by id and returns. Duplicates also return 200.
+      description: |
+        Checks the signature on the raw body, stores the event by id and returns.
+        Duplicates, and events of a type we don't use, also return 200.
       security: []
       parameters:
         - {name: Stripe-Signature, in: header, required: true, schema: {type: string}}

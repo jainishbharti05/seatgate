@@ -44,6 +44,37 @@ func (q *Queries) AuditBookingMismatch(ctx context.Context) ([]AuditBookingMisma
 	return items, nil
 }
 
+const auditCapturedWithoutBooking = `-- name: AuditCapturedWithoutBooking :many
+SELECT p.id, p.provider_ref
+FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id AND b.status = 'confirmed'
+WHERE p.status = 'captured' AND b.id IS NULL
+`
+
+type AuditCapturedWithoutBookingRow struct {
+	ID          uuid.UUID
+	ProviderRef *string
+}
+
+func (q *Queries) AuditCapturedWithoutBooking(ctx context.Context) ([]AuditCapturedWithoutBookingRow, error) {
+	rows, err := q.db.Query(ctx, auditCapturedWithoutBooking)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditCapturedWithoutBookingRow
+	for rows.Next() {
+		var i AuditCapturedWithoutBookingRow
+		if err := rows.Scan(&i.ID, &i.ProviderRef); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const auditClaimDrift = `-- name: AuditClaimDrift :many
 SELECT c.hold_id, c.seat_id, c.live, h.status
 FROM seat_claims c JOIN holds h ON h.id = c.hold_id

@@ -23,11 +23,16 @@ func TestRunExplainsItsCommands(t *testing.T) {
 	}
 }
 
-func TestAPINeedsASessionKey(t *testing.T) {
+func TestCommandsNameTheSettingsTheyMiss(t *testing.T) {
 	getenv := func(name string) string {
 		return map[string]string{"DATABASE_URL": "postgres://x"}[name]
 	}
-	require.ErrorContains(t, run(t.Context(), []string{"api"}, getenv, io.Discard), "SESSION_KEY is required")
+	err := run(t.Context(), []string{"api"}, getenv, io.Discard)
+	for _, name := range []string{"SESSION_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"} {
+		require.ErrorContains(t, err, name+" is required")
+	}
+	err = run(t.Context(), []string{"worker"}, getenv, io.Discard)
+	require.ErrorContains(t, err, "STRIPE_SECRET_KEY is required")
 }
 
 func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
@@ -46,7 +51,9 @@ func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
 	defer stop()
 	stopped := make(chan error, 1)
 	getenv := func(name string) string {
-		return map[string]string{"DATABASE_URL": pool.Config().ConnString()}[name]
+		return map[string]string{
+			"DATABASE_URL": pool.Config().ConnString(), "STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
+		}[name]
 	}
 	go func() { stopped <- run(ctx, []string{"worker"}, getenv, io.Discard) }()
 

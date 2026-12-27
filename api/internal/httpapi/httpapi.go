@@ -14,6 +14,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
+	"github.com/jainishbharti05/seatgate/api/internal/payment"
 )
 
 // requestTimeout covers waiting for a database connection plus all queries.
@@ -21,9 +22,9 @@ const requestTimeout = 5 * time.Second
 
 const maxBodyBytes = 64 << 10
 
-// Events, Holds and Auth are what this package needs from event.Service,
-// hold.Service and auth.Service. In Go the caller declares the interface, and
-// those types satisfy it without mentioning it.
+// Events, Holds, Payments, Webhooks and Auth are what this package needs from
+// other packages. In Go the caller declares the interface, and types such as
+// hold.Service satisfy it without mentioning it.
 type Events interface {
 	List(ctx context.Context) ([]event.Event, error)
 	Get(ctx context.Context, eventID uuid.UUID) (event.Event, error)
@@ -36,6 +37,14 @@ type Holds interface {
 	Release(ctx context.Context, userID, holdID uuid.UUID) error
 }
 
+type Payments interface {
+	Checkout(ctx context.Context, key string, userID, holdID uuid.UUID) (c payment.Checkout, replayed bool, err error)
+}
+
+type Webhooks interface {
+	Receive(ctx context.Context, body []byte, signature string) error
+}
+
 type Auth interface {
 	SignIn(ctx context.Context, email string) (auth.User, error)
 	User(ctx context.Context, id uuid.UUID) (auth.User, error)
@@ -45,10 +54,12 @@ type Auth interface {
 
 // Deps is everything the handlers use.
 type Deps struct {
-	Logger *slog.Logger
-	Events Events
-	Holds  Holds
-	Auth   Auth
+	Logger   *slog.Logger
+	Events   Events
+	Holds    Holds
+	Payments Payments
+	Webhooks Webhooks
+	Auth     Auth
 	// SecureCookies makes browsers send cookies only over HTTPS.
 	SecureCookies bool
 }
@@ -88,8 +99,11 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{event_id}/holds", s.createHold)
 			r.Get("/holds/{hold_id}", s.getHold)
 			r.Delete("/holds/{hold_id}", s.releaseHold)
+			r.Post("/holds/{hold_id}/checkout", s.startCheckout)
 		})
 	})
+	// Stripe has no session. It proves itself with a signature on the body.
+	r.With(withTimeout(requestTimeout), limitBody).Post("/webhooks/stripe", s.stripeWebhook)
 	return r
 }
 

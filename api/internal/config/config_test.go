@@ -25,11 +25,13 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 	cfg, err := config.Load(env(map[string]string{
 		"DATABASE_URL": "postgres://x", "HTTP_ADDR": ":9000", "LOG_LEVEL": "debug",
 		"SESSION_KEY": "12345678901234567890123456789012", "INSECURE_COOKIES": "true",
+		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
 		DatabaseURL: "postgres://x", HTTPAddr: ":9000", LogLevel: slog.LevelDebug,
-		SessionKey: []byte("12345678901234567890123456789012"),
+		SessionKey:      []byte("12345678901234567890123456789012"),
+		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 	}, cfg)
 }
 
@@ -41,4 +43,18 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "SESSION_KEY")
 	require.ErrorContains(t, err, "INSECURE_COOKIES")
 	require.ErrorContains(t, err, "LOG_LEVEL")
+}
+
+func TestLiveStripeKeysAreRefusedAndNotRepeated(t *testing.T) {
+	load := func(key string) error {
+		_, err := config.Load(env(map[string]string{"DATABASE_URL": "postgres://x", "STRIPE_SECRET_KEY": key}))
+		return err
+	}
+	for _, key := range []string{"sk_" + "live_123", "rk_" + "live_123", "pk_test_123", "123"} {
+		err := load(key)
+		require.ErrorContains(t, err, "STRIPE_SECRET_KEY")
+		require.NotContains(t, err.Error(), key)
+	}
+	require.NoError(t, load("sk_test_123"))
+	require.NoError(t, load("rk_test_123"))
 }

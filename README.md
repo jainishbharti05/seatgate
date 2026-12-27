@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a seat map in the browser, where you sign in with an email, hold seats against a timer and release them. Payment comes next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a seat map in the browser, where you sign in with an email, hold seats against a timer and release them. The payment core also works through the API, against a stand-in for Stripe. The card form and real Stripe sandbox payments come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -30,7 +30,9 @@ make lint
 
 `make test-holds` is the proof that a seat never has two owners. It lets 500 users ask for the same seat at once, then has 300 users hold, buy, cancel and abandon seats for 20 seconds. The same load also runs against a version that is broken on purpose, and must catch it overselling.
 
-`make test-browser` opens two real browsers against the running system and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
+`make test-payments` is the proof that one purchase gives one booking and one charge. It delivers Stripe's webhooks twice, out of order or never, makes Stripe fail at each step, and lets the hold end at the worst moment. It uses `fakepay`, a small server that speaks the part of Stripe's API that SeatGate needs, so it needs no Stripe account.
+
+`make test-browser` also buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 

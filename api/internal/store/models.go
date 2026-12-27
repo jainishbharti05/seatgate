@@ -73,6 +73,7 @@ type Payment struct {
 	LastError     *string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	KeyVersion    int32
 }
 
 type Seat struct {
