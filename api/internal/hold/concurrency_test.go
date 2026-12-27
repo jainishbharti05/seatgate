@@ -1,0 +1,362 @@
+package hold_test
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/jainishbharti05/seatgate/api/internal/hold"
+	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+)
+
+// seatHolder is implemented by hold.Service and by the broken version below.
+type seatHolder interface {
+	Create(ctx context.Context, eventID, userID uuid.UUID, seatIDs []int64) (hold.Hold, error)
+	Release(ctx context.Context, userID, holdID uuid.UUID) error
+}
+
+func TestManyUsersOneSeatOneWinner(t *testing.T) {
+	const users = 500
+	pool := testdb.Pool(t)
+	eventID, seats := newEvent(t, pool, 300, 1)
+
+	won := race(t, hold.NewService(pool), eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	t.Logf("%d users asked for 1 seat, %d got it", users, won)
+	require.EqualValues(t, 1, won)
+}
+
+func TestOverlappingGroupsHaveExactlyOneWinner(t *testing.T) {
+	pool := testdb.Pool(t)
+	holds := hold.NewService(pool)
+	users := newUsers(t, pool, 100)
+	const rounds = 50
+	for range rounds {
+		eventID, s := newEvent(t, pool, 300, 3)
+		// Any two of these pairs share a seat, so only one can win. The third
+		// is given in the opposite order, which is what invites a deadlock.
+		pairs := [][]int64{{s[0], s[1]}, {s[1], s[2]}, {s[2], s[0]}}
+		won := race(t, holds, eventID, users, func(i int) []int64 { return pairs[i%3] })
+		require.EqualValues(t, 1, won)
+	}
+	t.Logf("%d rounds of %d users, one winner each", rounds, len(users))
+}
+
+func TestAnExpiredSeatHasOneNewOwner(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	holds := hold.NewService(pool)
+	users := newUsers(t, pool, 100)
+	for range 20 {
+		eventID, seats := newEvent(t, pool, 300, 1)
+		old, err := holds.Create(t.Context(), eventID, users[0], seats)
+		require.NoError(t, err)
+		expire(t, pool, old.ID)
+
+		var sweeps errgroup.Group
+		for range 4 {
+			sweeps.Go(func() error { _, err := holds.Sweep(t.Context()); return err })
+		}
+		won := race(t, holds, eventID, users, func(int) []int64 { return seats })
+		require.NoError(t, sweeps.Wait())
+		require.EqualValues(t, 1, won)
+		requireStatus(t, pool, old.ID, "expired")
+	}
+	requireCleanAudits(t, pool)
+}
+
+func TestOneUserInManyTabsGetsOneHold(t *testing.T) {
+	const tabs = 50
+	pool := testdb.Pool(t)
+	eventID, seats := newEvent(t, pool, 300, tabs)
+	user := newUser(t, pool)
+	sameUser := make([]uuid.UUID, tabs)
+	for i := range sameUser {
+		sameUser[i] = user
+	}
+	won := race(t, hold.NewService(pool), eventID, sameUser, func(i int) []int64 { return seats[i : i+1] })
+	require.EqualValues(t, 1, won)
+}
+
+// race lets every user ask for seats at the same moment and returns how many
+// got them. Any error other than a normal refusal, such as a deadlock, fails
+// the test.
+func race(t *testing.T, holds seatHolder, eventID uuid.UUID, users []uuid.UUID, seatsFor func(i int) []int64) int64 {
+	t.Helper()
+	var won atomic.Int64
+	var g errgroup.Group
+	start := make(chan struct{})
+	for i, user := range users {
+		g.Go(func() error {
+			<-start // closing a channel wakes everyone who waits on it
+			_, err := holds.Create(t.Context(), eventID, user, seatsFor(i))
+			if err == nil {
+				won.Add(1)
+			}
+			return ignoreRefusals(err)
+		})
+	}
+	close(start)
+	require.NoError(t, g.Wait())
+	return won.Load()
+}
+
+func ignoreRefusals(err error) error {
+	if errors.Is(err, hold.ErrSeatsUnavailable) || errors.Is(err, hold.ErrHoldExists) {
+		return nil
+	}
+	return err
+}
+
+const churnTime = 20 * time.Second
+
+func TestChurnNeverOversells(t *testing.T) {
+	for name, sweeper := range map[string]bool{"with the sweeper": true, "without the sweeper": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := testdb.OwnPool(t)
+			got := churn(t, pool, hold.NewService(pool), sweeper)
+			require.Zero(t, got.oversold)
+			require.Zero(t, got.doubleHeld)
+			require.Positive(t, got.resold, "no expired seat was sold again, so expiry was not tested")
+			requireCleanAudits(t, pool)
+		})
+	}
+}
+
+func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
+	const users = 500
+	pool := brokenDatabase(t)
+	eventID, seats := newEvent(t, pool, 300, 1)
+
+	won := race(t, brokenHolder{hold.NewService(pool), pool}, eventID, newUsers(t, pool, users), func(int) []int64 { return seats })
+	t.Logf("broken version: %d users asked for 1 seat, %d got it", users, won)
+	require.Greater(t, won, int64(1), "the broken version was not caught")
+}
+
+// This tests the test above. The same churn against code that checks first and
+// inserts later must find oversold seats, or a clean result proves nothing.
+func TestChurnCatchesABrokenVersion(t *testing.T) {
+	t.Parallel()
+	pool := brokenDatabase(t)
+	got := churn(t, pool, brokenHolder{hold.NewService(pool), pool}, true)
+	require.Positive(t, got.oversold, "the broken version was not caught")
+	require.Positive(t, got.doubleHeld, "the broken version was not caught")
+}
+
+func brokenDatabase(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool := testdb.OwnPool(t)
+	exec(t, pool, `DROP INDEX seat_claims_one_live_per_seat`)
+	exec(t, pool, `ALTER TABLE booking_seats DROP CONSTRAINT booking_seats_pkey`)
+	return pool
+}
+
+// brokenHolder does what a first attempt often does: look whether the seats are
+// free, then take them. It has no seat locks, and its database has no unique
+// indexes on seats. Two requests can both look before either one inserts.
+type brokenHolder struct {
+	*hold.Service // Release works as in the real one
+	pool          *pgxpool.Pool
+}
+
+func (b brokenHolder) Create(ctx context.Context, eventID, userID uuid.UUID, seatIDs []int64) (hold.Hold, error) {
+	var h hold.Hold
+	err := pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		taken, err := q.CountTakenSeats(ctx, seatIDs)
+		if err != nil {
+			return err
+		}
+		if taken > 0 {
+			return hold.ErrSeatsUnavailable
+		}
+		// Any real work between the two steps leaves a gap like this one.
+		time.Sleep(rand.N(5 * time.Millisecond))
+		rows, err := q.InsertHold(ctx, store.InsertHoldParams{
+			EventID: eventID, UserID: userID, TotalCents: seatPrice * int64(len(seatIDs)), HoldSeconds: 1,
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return hold.ErrHoldExists
+		}
+		h = hold.Hold{ID: rows[0].ID, ExpiresAt: rows[0].ExpiresAt}
+		_, err = tx.Exec(ctx, `INSERT INTO seat_claims (hold_id, seat_id) SELECT $1, unnest($2::bigint[])`,
+			h.ID, seatIDs)
+		return err
+	})
+	return h, err
+}
+
+type churnResult struct {
+	holds, bought, tooLate, resold int64
+	oversold                       int // seats that more than one user was told they bought
+	doubleHeld                     int // seats that two users were told they had at the same moment
+}
+
+// ownership is a period in which a user was entitled to believe a seat was
+// theirs. A zero end means they bought it.
+type ownership struct{ from, to time.Time }
+
+func (o ownership) overlaps(other ownership) bool {
+	return (o.to.IsZero() || other.from.Before(o.to)) && (other.to.IsZero() || o.from.Before(other.to))
+}
+
+// churn lets 300 users fight over 400 seats. Everyone wants the same block of
+// 40 seats, which moves through the hall. They pick 1 to 6 neighbouring seats,
+// then buy, cancel or walk away. Holds last one second, and many purchases are
+// timed to land right when the hold expires.
+func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) churnResult {
+	t.Helper()
+	const users, seatCount, blockSize, holdTime = 300, 400, 40, time.Second
+	eventID, seats := newEvent(t, pool, int(holdTime.Seconds()), seatCount)
+
+	var made, bought, tooLate atomic.Int64
+	// What the users were told, kept apart from the database on purpose. If a
+	// constraint were missing, the database could not be trusted to notice.
+	var mu sync.Mutex
+	owners := map[int64][]ownership{}
+	record := func(seatIDs []int64, o ownership) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, seat := range seatIDs {
+			owners[seat] = append(owners[seat], o)
+		}
+	}
+
+	var g errgroup.Group
+	userIDs := newUsers(t, pool, users)
+	start := time.Now()
+	running := func() bool { return time.Since(start) < churnTime }
+	for _, user := range userIDs {
+		g.Go(func() error {
+			for running() {
+				n := 1 + rand.IntN(6)
+				block := int(float64(seatCount-blockSize) * min(1, time.Since(start).Seconds()/churnTime.Seconds()))
+				first := block + rand.IntN(blockSize-n+1)
+				picked := seats[first : first+n]
+
+				asked := time.Now()
+				h, err := holds.Create(t.Context(), eventID, user, picked)
+				if err != nil {
+					if err := ignoreRefusals(err); err != nil {
+						return err
+					}
+					time.Sleep(rand.N(50 * time.Millisecond))
+					continue
+				}
+				made.Add(1)
+				// The hold began after we asked, so it can't end before this.
+				mine := ownership{from: time.Now(), to: asked.Add(holdTime)}
+
+				switch p := rand.IntN(100); {
+				case p < 20: // buy, at a random moment up to just after the expiry
+					time.Sleep(rand.N(holdTime + 100*time.Millisecond))
+					ok, err := buy(t.Context(), pool, h.ID)
+					if err != nil {
+						return err
+					}
+					if ok {
+						bought.Add(1)
+						mine.to = time.Time{}
+					} else {
+						tooLate.Add(1)
+					}
+				case p < 70:
+					time.Sleep(rand.N(200 * time.Millisecond))
+					if now := time.Now(); now.Before(mine.to) {
+						mine.to = now
+					}
+					if err := holds.Release(t.Context(), user, h.ID); err != nil {
+						return err
+					}
+				default: // walk away and let the timer run out
+					time.Sleep(rand.N(holdTime + 200*time.Millisecond))
+				}
+				record(picked, mine)
+			}
+			return nil
+		})
+	}
+	if sweeper {
+		for range 2 {
+			g.Go(func() error {
+				for running() {
+					if _, err := hold.NewService(pool).Sweep(t.Context()); err != nil {
+						return err
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				return nil
+			})
+		}
+	}
+	require.NoError(t, g.Wait())
+
+	got := churnResult{holds: made.Load(), bought: bought.Load(), tooLate: tooLate.Load()}
+	sold := 0
+	for _, periods := range owners {
+		buyers, clash := 0, false
+		for i, o := range periods {
+			if o.to.IsZero() {
+				buyers++
+			}
+			clash = clash || slices.ContainsFunc(periods[:i], o.overlaps)
+		}
+		if buyers > 0 {
+			sold++
+		}
+		if buyers > 1 {
+			got.oversold++
+		}
+		if clash {
+			got.doubleHeld++
+		}
+	}
+	got.resold = queryOne[int64](t, pool, `
+		SELECT count(DISTINCT c.seat_id)
+		FROM seat_claims c JOIN holds h ON h.id = c.hold_id
+		JOIN booking_seats bs ON bs.seat_id = c.seat_id
+		WHERE h.status = 'expired'`)
+	t.Logf("%d holds, %d purchases, %d purchases too late, %d of %d seats sold, %d oversold, %d held by two users at once",
+		got.holds, got.bought, got.tooLate, sold, seatCount, got.oversold, got.doubleHeld)
+	return got
+}
+
+// buy stands in for the payment code, which doesn't exist yet. Like the real
+// one it goes ahead whenever the hold is still open, even just past its expiry,
+// and reports false if the hold has ended.
+func buy(ctx context.Context, pool *pgxpool.Pool, holdID uuid.UUID) (bool, error) {
+	bought := false
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			WITH booked AS (
+				UPDATE holds SET status = 'booked', closed_at = now()
+				WHERE id = $1 AND status = 'active'
+				RETURNING id, event_id, user_id, total_cents
+			)
+			INSERT INTO bookings (hold_id, event_id, user_id, total_cents) SELECT * FROM booked`, holdID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		bought = true
+		_, err = tx.Exec(ctx, `
+			INSERT INTO booking_seats (seat_id, booking_id)
+			SELECT c.seat_id, b.id FROM bookings b JOIN seat_claims c ON c.hold_id = b.hold_id AND c.live
+			WHERE b.hold_id = $1`, holdID)
+		return err
+	})
+	return bought && err == nil, err
+}

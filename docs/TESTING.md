@@ -24,7 +24,7 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 6. The sweeper and a payment confirmation race for the same hold. Either it is booked or it is expired and the payment cancelled, never both.
 7. 50 parallel requests with one idempotency key give one hold and identical responses.
 
-**Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything.
+**Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
 
 **Payments**
 
