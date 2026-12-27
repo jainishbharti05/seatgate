@@ -1,0 +1,101 @@
+# Testing plan
+
+## What must be proven
+
+| Claim | Proof |
+| --- | --- |
+| No seat is sold twice | Go concurrency tests on real Postgres, k6 totals compared with the database, the failure demo |
+| Holds end on time | A test that measures when a seat can be taken again. The limit is 1 second after `expires_at`. |
+| Retrying is safe | The same request sent 50 times in parallel, and crashes injected at each step of a payment |
+| Order survives a Redis restart | A test that wipes Redis in the middle of a queue |
+| It stays fast | Published p95 from k6 |
+
+## Go tests
+
+Integration tests use testcontainers-go to start real Postgres and Redis containers. No database mocks. One container per test package, and each test creates its own event, so tests can run in parallel. Everything runs with `go test -race`.
+
+**Holds**
+
+1. 500 users request the same seat. Exactly one gets it.
+2. Users request overlapping groups of seats. Exactly one wins per conflict, and Postgres reports no deadlock.
+3. Random churn: hold, cancel, abandon and pay for 20 seconds, then every audit query returns nothing.
+4. The same with the sweeper off.
+5. An expired hold and a new request arrive together. One owner results.
+6. The sweeper and a payment confirmation race for the same hold. Either it is booked or it is expired and the payment cancelled, never both.
+7. 50 parallel requests with one idempotency key give one hold and identical responses.
+
+**Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything.
+
+**Payments**
+
+1. Stop the worker after each step (authorized, booked, captured but not recorded) using hooks, start a new one and check that the result is one booking and one capture.
+2. Webhooks sent twice, out of order, and not at all.
+3. Declined card, then a good card on the same payment.
+4. Authorization that arrives after the hold expired. Nothing is captured.
+5. A wrong amount or currency. It is cancelled and an alert is raised.
+6. A 500 from Stripe. Stripe [replays stored errors](https://docs.stripe.com/api/idempotent_requests) for the same key, so the worker must read the current state and use a new key.
+
+**Waiting room:** the checks listed in [WAITING_ROOM.md](WAITING_ROOM.md), plus expired, altered, wrong-user and wrong-event tokens.
+
+**HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
+
+**Real Stripe:** a small set run by hand with `make test-stripe`, using sandbox keys from `.env`. It covers success, decline, 3D Secure and cancel. It is not in CI, so no key is stored on GitHub.
+
+## Load test
+
+k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandbox allows [25 requests per second and Stripe advises against load testing it](https://docs.stripe.com/rate-limits).
+
+`fakepay` answers after 200 to 800 ms, sends each webhook twice 10% of the time, drops 2% and declines 5% of cards. It signs webhooks with stripe-go's `GenerateTestSignedPayload`, so the real signature check runs.
+
+| Scenario | Setup | Question it answers |
+| --- | --- | --- |
+| `spike` | All users arrive in 10 seconds. Admission is effectively unlimited. 500 seats. | Do bookings stay correct when nothing protects them? |
+| `sale` | The same users with a lobby and an admission rate of 1,500 per minute | Does the waiting room keep latency flat? |
+| `limits` | A few users going far too fast | Do rate limits and 429 work? |
+| `watchers` | A small Go program holding 5,000 seat map streams, since stock k6 has no server-sent events client | Does the live map affect bookings? |
+
+Each virtual user signs in, queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
+
+**Pass conditions**, as k6 thresholds and a check script:
+
+- The four audit queries return zero rows.
+- For every seat, the number of virtual users who were told "confirmed" is 0 or 1. This doesn't rely on the database constraint, so it is the real evidence.
+- Confirmed bookings counted by k6 equal those in Postgres, and equal captures in `fakepay`.
+- No abandoned seat stays taken more than 1 second past its expiry.
+- Server errors are below 0.1%. 409 and 429 are counted separately.
+- p95 targets: 150 ms for creating a hold, 50 ms for a queue poll. These are goals, and the README publishes whatever is measured.
+
+**Size.** k6 uses about [1 to 5 MB per virtual user](https://grafana.com/docs/k6/latest/testing-guides/running-large-tests/), so memory decides the number.
+
+| Where | Virtual users | Note |
+| --- | --- | --- |
+| Laptop | 5,000 if memory allows | Measure 100 first and multiply |
+| GitHub Actions (4 CPUs, 16 GB) | 2,000 | k6 and the system share the machine, so latency looks worse than it is |
+| AWS | 2,000 to 5,000 | k6 on its own machine. These are the cleanest latency numbers. |
+
+Every published number states the machine, the user count and the commit.
+
+All k6 users share one IP address. The per-IP limit is raised by configuration for these runs, and the README says so.
+
+## Redis locks compared with Postgres holds
+
+The same `spike` scenario, three times:
+
+| Run | Seat ownership | Final check | Expected result |
+| --- | --- | --- | --- |
+| A | Postgres holds | Postgres constraints | No oversold seats |
+| B | Redis `SET NX PX` locks | Postgres constraint on booked seats | No oversold seats, but some people pay and are then refused |
+| C | Redis locks | None | Oversold seats when a lock expires during payment or Redis restarts |
+
+Each run is done normally and again with a Redis restart and slow payments. Reported: oversold seats, people refused after authorizing a payment, p50 and p95 for holds, and holds per second. If B turns out faster, the README says so. These versions compile only with a build tag, so they can't end up in the real service.
+
+## Failure demo
+
+`make demo-failure` runs the `sale` scenario and, on a timer:
+
+1. Kills one api instance with `docker kill`.
+2. Blocks the webhook path at nginx for 60 seconds.
+3. Kills the worker during payments and starts it 20 seconds later.
+4. Restarts Redis.
+
+It then prints the audit results, the queue length over time and the time to recover for each step. The same output is used in the video.
