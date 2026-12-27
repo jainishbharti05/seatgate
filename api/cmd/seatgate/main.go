@@ -38,6 +38,7 @@ const (
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
 	cleanupInterval = time.Hour
+	auditInterval   = time.Hour
 	paymentInterval = 250 * time.Millisecond
 )
 
@@ -109,6 +110,15 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	// Two loops, so a slow answer from Stripe doesn't hold up webhooks.
 	jobs.Go(func() { worker.Every(ctx, logger, "process webhooks", paymentInterval, payments.ProcessWebhooks) })
 	jobs.Go(func() { worker.Every(ctx, logger, "finish payments", paymentInterval, payments.Work) })
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "audit", auditInterval, func(ctx context.Context) error {
+			problems, err := payments.Audit(ctx)
+			if err == nil {
+				logger.Info("audit finished", "problems", problems)
+			}
+			return err
+		})
+	})
 	jobs.Wait()
 	logger.Info("worker stopped")
 	return nil

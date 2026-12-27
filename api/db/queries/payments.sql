@@ -112,6 +112,22 @@ WHERE id = @id AND status = 'cancel_pending';
 UPDATE payments SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
 WHERE id = @id AND status = 'cancel_pending';
 
+-- name: PaymentOfIntent :one
+-- For the audit. A PaymentIntent belongs to the payment that stores its id, or
+-- else to the one in its metadata.
+SELECT p.id, p.status, p.provider_ref
+FROM payments p
+WHERE p.provider_ref = @provider_ref OR p.id = sqlc.narg(payment_id)::uuid
+ORDER BY (p.provider_ref = @provider_ref) IS TRUE DESC
+LIMIT 1;
+
+-- name: RefundUnbooked :execrows
+-- Only for a payment that is finished, because the worker still decides about
+-- the others.
+UPDATE payments p SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
+WHERE p.id = @id AND p.status IN ('captured', 'canceled', 'failed')
+  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hold_id = p.hold_id AND b.status = 'confirmed');
+
 -- name: MarkRefunded :execrows
 UPDATE payments SET status = 'refunded', updated_at = now()
 WHERE id = @id AND status = 'refund_pending';

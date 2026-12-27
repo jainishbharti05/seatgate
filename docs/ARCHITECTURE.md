@@ -39,7 +39,7 @@ flowchart LR
 | Component | Job | If it disappears |
 | --- | --- | --- |
 | `api` | HTTP endpoints, admission token checks, seat map stream. Keeps no state that matters. | The load balancer uses the other instance |
-| `worker` | Expires holds, admits people from the queue, processes webhooks, finishes payments | Work waits in Postgres. Another worker can run at any time. |
+| `worker` | Expires holds, admits people from the queue, processes webhooks, finishes payments, audits every hour | Work waits in Postgres. Another worker can run at any time. |
 | Postgres | The only authority on seats and money | Sales stop. Nothing is oversold. |
 | Redis | Queue order, admission rate, rate limits | Nobody new is admitted. People already admitted keep buying. |
 | `fakepay` | A small server that speaks the part of Stripe's API we use, for tests | Not used with real Stripe |

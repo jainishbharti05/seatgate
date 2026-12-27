@@ -461,7 +461,7 @@ WHERE id = @id AND status = 'cancel_pending';
 | `requires_payment` | Ask Stripe for the current state. If authorized, confirm the booking. This is what covers a dead webhook endpoint. |
 | `capture_pending` | Capture. On success, `MarkCaptured`. |
 | `cancel_pending` | Cancel the PaymentIntent. On success, `MarkCanceled`. |
-| `refund_pending` | Refund. Reached when a cancel finds that the money was already taken, for example by hand in the dashboard. The hourly audit will use it too. |
+| `refund_pending` | Refund. Reached when a cancel finds that the money was already taken, for example by hand in the dashboard. The hourly audit uses it too. |
 
 **An error never decides anything.** A call that fails may still have worked. So after any error from a capture or cancel, the worker reads the PaymentIntent, and only its status decides what happens.
 
@@ -506,6 +506,31 @@ WITH failed AS (
 )
 SELECT count(*) FROM released;
 ```
+
+## The hourly audit
+
+It should never find anything. The worker runs the four [audit queries](#audit-queries) and then lists the PaymentIntents that Stripe created in the last 24 hours. For each one that was paid and not refunded, it looks up the payment.
+
+```sql
+-- name: PaymentOfIntent :one
+SELECT p.id, p.status, p.provider_ref
+FROM payments p
+WHERE p.provider_ref = @provider_ref OR p.id = sqlc.narg(payment_id)::uuid
+ORDER BY (p.provider_ref = @provider_ref) IS TRUE DESC
+LIMIT 1;
+
+-- name: RefundUnbooked :execrows
+UPDATE payments p SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
+WHERE p.id = @id AND p.status IN ('captured', 'canceled', 'failed')
+  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hold_id = p.hold_id AND b.status = 'confirmed');
+```
+
+| What it finds | What it does |
+| --- | --- |
+| The payment is finished, but there is no confirmed booking | `refund_pending`, and the worker refunds it |
+| The payment is not finished | Nothing. The worker still decides about it. |
+| A second PaymentIntent of a payment we know | Refunds it at once |
+| A payment this database doesn't know | Logs a warning and leaves it alone. Another database can use the same sandbox, and its bookings may be fine. |
 
 ## Webhook inbox
 

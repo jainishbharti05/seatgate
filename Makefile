@@ -3,18 +3,33 @@
 COMPOSE := docker compose -f deploy/compose.yaml
 SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
 GITLEAKS := docker run --rm -v "$(CURDIR):/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner
+export STRIPE_CLI_VERSION := v1.57.0
+STRIPE_CLI := stripe/stripe-cli:$(STRIPE_CLI_VERSION)
+# A value from .env, without the quotes that some people put around it.
+from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up down seed logs psql check-seats test test-holds test-payments web test-browser lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-payments test-crash test-stripe web test-browser lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: ## Build and start everything on localhost:8080
-	$(COMPOSE) up --build --detach --wait web worker redis fakepay
+	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay
+
+# The CLI gives the same webhook secret every time for one Stripe account.
+up-stripe: .env ## The same, but pay in the Stripe sandbox with the keys from .env
+	@export STRIPE_API_KEY="$(call from_env,STRIPE_SECRET_KEY)"; \
+	STRIPE_WEBHOOK_SECRET=$$(docker run --rm -e STRIPE_API_KEY $(STRIPE_CLI) listen --print-secret) || \
+		{ echo "The Stripe CLI failed. Check STRIPE_SECRET_KEY in .env."; exit 1; }; \
+	export STRIPE_WEBHOOK_SECRET; \
+	$(COMPOSE) -f deploy/compose.stripe.yaml --env-file .env up --build --detach --wait --remove-orphans web worker redis stripe
+
+.env:
+	@echo "Copy .env.example to .env and put your Stripe sandbox keys in it."; exit 1
 
 down: ## Stop everything and keep the data
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 
 seed: ## Add a demo event with 500 seats
 	$(COMPOSE) exec -T postgres psql -U seatgate -d seatgate -v ON_ERROR_STOP=1 -q < api/db/seed.sql
@@ -39,6 +54,13 @@ test-holds: ## Day 2 check: one seat never has two owners (needs Docker)
 test-payments: ## Day 4 check: any webhook trouble gives one booking and one capture (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/payment ./internal/fakepay
 
+test-crash: ## Day 5 check: kill the api and the worker at every step of a payment (needs Docker)
+	cd api && go test -race -count=1 -v -run TestCrash ./cmd/seatgate
+
+test-stripe: .env ## Compare fakepay with the real Stripe sandbox (needs the keys in .env)
+	@export STRIPE_SECRET_KEY="$(call from_env,STRIPE_SECRET_KEY)" SEATGATE_USE_STRIPE=1; \
+	cd api && go test -count=1 -v -run TestFakepayAndStripe ./internal/payment
+
 web/node_modules: web/package-lock.json
 	cd web && npm ci
 	@touch web/node_modules
@@ -46,7 +68,7 @@ web/node_modules: web/package-lock.json
 web: web/node_modules ## Run the web app on localhost:5173 and reload it on changes (needs Node and `make up`)
 	cd web && npm run dev
 
-test-browser: web/node_modules ## Day 3 check: two browsers can't hold the same seat (needs Node and `make up`)
+test-browser: web/node_modules ## Hold and buy seats in real browsers (needs Node and `make up`)
 	@test -n "$$CHROMIUM_PATH" || (cd web && npx playwright install chromium)
 	cd web && npm run typecheck && npm run test:browser
 

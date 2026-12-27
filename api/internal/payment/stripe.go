@@ -43,6 +43,9 @@ func newIntent(pi *stripe.PaymentIntent) intent {
 	}
 }
 
+// paymentIDKey is the metadata that says which payment a PaymentIntent is for.
+const paymentIDKey = "payment_id"
+
 // Stripe makes the few calls that this package needs.
 type Stripe struct{ client *stripe.Client }
 
@@ -78,7 +81,7 @@ func (s *Stripe) create(ctx context.Context, p store.Payment) (intent, error) {
 		// Not every payment method can be authorized first and captured later.
 		AllowedPaymentMethodTypes: stripe.StringSlice([]string{"card"}),
 	}
-	params.AddMetadata("payment_id", p.ID.String())
+	params.AddMetadata(paymentIDKey, p.ID.String())
 	params.SetIdempotencyKey(idempotencyKey("create", p))
 	return result(s.client.V1PaymentIntents.Create(ctx, params))
 }
@@ -100,11 +103,38 @@ func (s *Stripe) cancel(ctx context.Context, p store.Payment) (intent, error) {
 	return result(s.client.V1PaymentIntents.Cancel(ctx, *p.ProviderRef, params))
 }
 
+// paidIntent is a PaymentIntent whose money was taken and not refunded.
+type paidIntent struct {
+	ID        string
+	PaymentID string // from the metadata that create sets
+}
+
+// paidSince lists the paid ones among the PaymentIntents created since then.
+func (s *Stripe) paidSince(ctx context.Context, since time.Time) ([]paidIntent, error) {
+	params := &stripe.PaymentIntentListParams{
+		CreatedRange: &stripe.RangeQueryParams{GreaterThanOrEqual: since.Unix()},
+	}
+	params.Limit = stripe.Int64(100)
+	params.AddExpand("data.latest_charge")
+	var paid []paidIntent
+	// All asks for the next page when it needs one.
+	for pi, err := range s.client.V1PaymentIntents.List(ctx, params).All(ctx) {
+		if err != nil {
+			return nil, cleanError(err)
+		}
+		if string(pi.Status) != intentPaid || pi.LatestCharge != nil && pi.LatestCharge.Refunded {
+			continue
+		}
+		paid = append(paid, paidIntent{ID: pi.ID, PaymentID: pi.Metadata[paymentIDKey]})
+	}
+	return paid, nil
+}
+
 // refund gives all the money back. A payment that was refunded before counts
 // as a success.
-func (s *Stripe) refund(ctx context.Context, p store.Payment) error {
-	params := &stripe.RefundCreateParams{PaymentIntent: p.ProviderRef}
-	params.SetIdempotencyKey(idempotencyKey("refund", p))
+func (s *Stripe) refund(ctx context.Context, ref, idempotencyKey string) error {
+	params := &stripe.RefundCreateParams{PaymentIntent: &ref}
+	params.SetIdempotencyKey(idempotencyKey)
 	_, err := s.client.V1Refunds.Create(ctx, params)
 	err = cleanError(err)
 	var refused *stripeError

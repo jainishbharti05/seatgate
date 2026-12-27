@@ -327,6 +327,34 @@ func (q *Queries) PaymentIDByHold(ctx context.Context, holdID uuid.UUID) (uuid.U
 	return id, err
 }
 
+const paymentOfIntent = `-- name: PaymentOfIntent :one
+SELECT p.id, p.status, p.provider_ref
+FROM payments p
+WHERE p.provider_ref = $1 OR p.id = $2::uuid
+ORDER BY (p.provider_ref = $1) IS TRUE DESC
+LIMIT 1
+`
+
+type PaymentOfIntentParams struct {
+	ProviderRef *string
+	PaymentID   *uuid.UUID
+}
+
+type PaymentOfIntentRow struct {
+	ID          uuid.UUID
+	Status      string
+	ProviderRef *string
+}
+
+// For the audit. A PaymentIntent belongs to the payment that stores its id, or
+// else to the one in its metadata.
+func (q *Queries) PaymentOfIntent(ctx context.Context, arg PaymentOfIntentParams) (PaymentOfIntentRow, error) {
+	row := q.db.QueryRow(ctx, paymentOfIntent, arg.ProviderRef, arg.PaymentID)
+	var i PaymentOfIntentRow
+	err := row.Scan(&i.ID, &i.Status, &i.ProviderRef)
+	return i, err
+}
+
 const recordPaymentFailure = `-- name: RecordPaymentFailure :exec
 UPDATE payments
 SET last_error = $1,
@@ -353,6 +381,22 @@ func (q *Queries) RecordPaymentFailure(ctx context.Context, arg RecordPaymentFai
 		arg.Status,
 	)
 	return err
+}
+
+const refundUnbooked = `-- name: RefundUnbooked :execrows
+UPDATE payments p SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
+WHERE p.id = $1 AND p.status IN ('captured', 'canceled', 'failed')
+  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hold_id = p.hold_id AND b.status = 'confirmed')
+`
+
+// Only for a payment that is finished, because the worker still decides about
+// the others.
+func (q *Queries) RefundUnbooked(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, refundUnbooked, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setPaymentCreated = `-- name: SetPaymentCreated :execrows

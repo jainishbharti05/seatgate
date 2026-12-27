@@ -25,7 +25,7 @@ seatgate/
       auth/               session cookies
       event/              events, sections, seats
       hold/               create, release and expire holds
-      payment/            checkout, confirm, capture, cancel, webhook inbox
+      payment/            checkout, confirm, capture, cancel, webhook inbox, audit
       waitroom/           Lua scripts, tickets, admission tokens
       seatmap/            snapshot loop and server-sent events
       ratelimit/          Redis limiter with in-memory fallback
@@ -41,6 +41,7 @@ seatgate/
   loadtest/               k6 scripts, check script, stream watcher
   deploy/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
+    compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
     compose.observability.yaml
     nginx/
     terraform/
