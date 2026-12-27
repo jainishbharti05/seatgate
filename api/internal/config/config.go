@@ -12,10 +12,13 @@ import (
 
 type Config struct {
 	DatabaseURL string
+	RedisURL    string // for the api and the worker
 	HTTPAddr    string
 	LogLevel    slog.Level
 	// SessionKey signs session cookies. Only the api needs it, so it can be empty.
-	SessionKey    []byte
+	SessionKey []byte
+	// TokenKey signs the tokens of the waiting room. Again only for the api.
+	TokenKey      []byte
 	SecureCookies bool
 	// The api and the worker need the Stripe key, and only the api the webhook
 	// secret. An empty base means Stripe itself, and fakepay sets it.
@@ -32,6 +35,7 @@ const minKeyLength = 32
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		DatabaseURL:   getenv("DATABASE_URL"),
+		RedisURL:      getenv("REDIS_URL"),
 		HTTPAddr:      cmp.Or(getenv("HTTP_ADDR"), ":8080"), // the first value that isn't empty
 		SecureCookies: true,
 
@@ -48,12 +52,18 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("LOG_LEVEL: %w", err))
 		}
 	}
-	if key := getenv("SESSION_KEY"); key != "" {
-		if len(key) < minKeyLength {
-			errs = append(errs, fmt.Errorf("SESSION_KEY must have at least %d characters", minKeyLength))
+	readKey := func(name string) []byte {
+		key := getenv(name)
+		if key == "" {
+			return nil
 		}
-		cfg.SessionKey = []byte(key)
+		if len(key) < minKeyLength {
+			errs = append(errs, fmt.Errorf("%s must have at least %d characters", name, minKeyLength))
+		}
+		return []byte(key)
 	}
+	cfg.SessionKey = readKey("SESSION_KEY")
+	cfg.TokenKey = readKey("TOKEN_KEY")
 	if insecure := getenv("INSECURE_COOKIES"); insecure != "" {
 		b, err := strconv.ParseBool(insecure)
 		if err != nil {

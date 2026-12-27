@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,7 +19,11 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
+
+// tokens lets tests that aren't about the waiting room skip it.
+var tokens = waitroom.NewTokens([]byte("another key that only this package uses"))
 
 // client is a browser with its own cookies.
 type client struct {
@@ -34,6 +39,7 @@ func newClient(t *testing.T, pool *pgxpool.Pool) *client {
 		Holds:         hold.NewService(pool),
 		Payments:      payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
 		Auth:          auth.NewService(pool, []byte("a key that only this test file uses")),
+		Admissions:    tokens,
 		SecureCookies: true,
 	})}
 }
@@ -72,7 +78,20 @@ func (c *client) do(method, path, body string, headers ...string) *httptest.Resp
 
 func (c *client) createHold(eventID uuid.UUID, key, body string) *httptest.ResponseRecorder {
 	c.t.Helper()
-	return c.do("POST", "/api/events/"+eventID.String()+"/holds", body, "Idempotency-Key: "+key)
+	return c.do("POST", "/api/events/"+eventID.String()+"/holds", body,
+		"Idempotency-Key: "+key, "X-Admission-Token: "+c.admission(eventID))
+}
+
+// admission is a token as the waiting room would give it to this user.
+func (c *client) admission(eventID uuid.UUID) string {
+	c.t.Helper()
+	res := c.do("GET", "/api/session", "")
+	if res.Code != http.StatusOK {
+		return ""
+	}
+	token, err := tokens.NewAdmission(eventID, decode[auth.User](c.t, res).ID, time.Now().Add(time.Minute))
+	require.NoError(c.t, err)
+	return token
 }
 
 // newEvent creates an event with two seats.
@@ -188,7 +207,7 @@ func TestHoldRefusals(t *testing.T) {
 	path := "/api/events/" + eventID.String() + "/holds"
 
 	requireError(t, newClient(t, pool).createHold(eventID, "some-key-1", seatsBody(seats[0])), http.StatusUnauthorized, "unauthenticated")
-	requireError(t, c.do("POST", path, seatsBody(seats[0])), http.StatusBadRequest, "invalid_request") // no key
+	requireError(t, c.do("POST", path, seatsBody(seats[0]), "X-Admission-Token: "+c.admission(eventID)), http.StatusBadRequest, "invalid_request") // no key
 	requireError(t, c.createHold(eventID, "short", seatsBody(seats[0])), http.StatusBadRequest, "invalid_request")
 	requireError(t, c.createHold(eventID, strings.Repeat("k", 256), seatsBody(seats[0])), http.StatusBadRequest, "invalid_request")
 	requireError(t, c.createHold(eventID, "some-key-1", `{"seat_ids":"1"}`), http.StatusBadRequest, "invalid_request")
@@ -220,11 +239,13 @@ func TestSessionOfADeletedUserIsSignedOut(t *testing.T) {
 	eventID, seats := newEvent(t, pool)
 	c := signedIn(t, pool)
 	user := decode[auth.User](t, c.do("GET", "/api/session", ""))
+	admission := c.admission(eventID)
 	_, err := pool.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, user.ID)
 	require.NoError(t, err)
 
 	requireError(t, c.do("GET", "/api/session", ""), http.StatusUnauthorized, "unauthenticated")
-	requireError(t, c.createHold(eventID, "some-key-1", seatsBody(seats[0])), http.StatusUnauthorized, "unauthenticated")
+	res := c.do("POST", "/api/events/"+eventID.String()+"/holds", seatsBody(seats[0]), "Idempotency-Key: some-key-1", "X-Admission-Token: "+admission)
+	requireError(t, res, http.StatusUnauthorized, "unauthenticated")
 }
 
 func TestOtherWebsitesCannotSendRequests(t *testing.T) {

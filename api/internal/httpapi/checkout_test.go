@@ -39,7 +39,7 @@ func TestPurchase(t *testing.T) {
 	payments := payment.NewService(pool, payment.NewStripe("sk_test_fake", stripeServer.URL), logger)
 	api = httpapi.New(httpapi.Deps{
 		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Webhooks: payment.NewInbox(pool, secret),
-		Auth: auth.NewService(pool, []byte("a key that only this test file uses")),
+		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), Admissions: tokens,
 	})
 	newShopper := func() *client {
 		c := &client{t: t, api: api, cookies: map[string]string{}}

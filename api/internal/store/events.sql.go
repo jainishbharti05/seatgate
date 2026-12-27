@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"uuid"
 )
@@ -72,6 +73,46 @@ func (q *Queries) ListEvents(ctx context.Context) ([]Event, error) {
 			&i.PaymentSeconds,
 			&i.MaxSeatsPerHold,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openQueues = `-- name: OpenQueues :many
+SELECT id, starts_at, sale_starts_at, admit_per_minute
+FROM events
+WHERE lobby_opens_at <= now() AND starts_at > now()
+ORDER BY sale_starts_at, id
+`
+
+type OpenQueuesRow struct {
+	ID             uuid.UUID
+	StartsAt       time.Time
+	SaleStartsAt   time.Time
+	AdmitPerMinute int32
+}
+
+// The events that people can be waiting for.
+func (q *Queries) OpenQueues(ctx context.Context) ([]OpenQueuesRow, error) {
+	rows, err := q.db.Query(ctx, openQueues)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenQueuesRow
+	for rows.Next() {
+		var i OpenQueuesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StartsAt,
+			&i.SaleStartsAt,
+			&i.AdmitPerMinute,
 		); err != nil {
 			return nil, err
 		}

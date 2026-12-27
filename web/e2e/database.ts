@@ -12,11 +12,11 @@ function sql(statement: string): string {
 const events: string[] = [];
 
 /** Creates an event with one row of ten seats and returns its id. */
-export function newEvent(holdSeconds: number, paymentSeconds = 600): string {
+export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinute = 6000): string {
   const eventId = sql(`
     WITH event AS (
       INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-      VALUES ('Browser test', 'Hall', now() + interval '1 day', now(), now(), 100, ${holdSeconds}, ${paymentSeconds}) RETURNING id
+      VALUES ('Browser test', 'Hall', now() + interval '1 day', now(), now(), ${admitPerMinute}, ${holdSeconds}, ${paymentSeconds}) RETURNING id
     ), section AS (
       INSERT INTO sections (event_id, name, price_cents, position)
       SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id
@@ -27,6 +27,10 @@ export function newEvent(holdSeconds: number, paymentSeconds = 600): string {
     SELECT id FROM event`);
   events.push(eventId);
   return eventId;
+}
+
+export function setRate(eventId: string, admitPerMinute: number) {
+  sql(`UPDATE events SET admit_per_minute = ${admitPerMinute} WHERE id = '${eventId}'`);
 }
 
 /** Removes them again, because they are in the local development database. */

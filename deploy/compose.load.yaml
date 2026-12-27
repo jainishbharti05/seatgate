@@ -4,6 +4,9 @@ services:
   postgres:
     volumes: ["postgres-load-data:/var/lib/postgresql"]
 
+  redis:
+    volumes: ["redis-load-data:/data"]
+
   fakepay:
     environment:
       DECLINE_RATE: 0.05
@@ -30,3 +33,4 @@ services:
 
 volumes:
   postgres-load-data:
+  redis-load-data:

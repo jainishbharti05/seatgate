@@ -1,4 +1,5 @@
-// Everyone arrives within 10 seconds and nothing holds them back. Each k6 user
+// Everyone arrives within 10 seconds and nothing holds them back. The event
+// admits 100,000 people a minute, so the waiting room lets everyone in. Each k6 user
 // is one shopper who does what the web app would do, and at the end writes one
 // line about what it was told. api/cmd/loadtest compares those lines with
 // Postgres and fakepay.
@@ -27,6 +28,7 @@ export const options = {
 
 const seatMapTime = new Trend("seat_map_ms", true);
 const signInTime = new Trend("sign_in_ms", true);
+const queueTime = new Trend("queue_ms", true);
 const holdTime = new Trend("hold_ms", true);
 const checkoutTime = new Trend("checkout_ms", true);
 const confirmTime = new Trend("confirm_ms", true);
@@ -36,9 +38,10 @@ const seatsUnavailable = new Counter("seats_unavailable");
 const between = (min, max) => min + Math.random() * (max - min);
 const unanswered = (res) => res.status === 0 || res.status >= 500;
 
-function call(method, path, { body, key, time, read = true } = {}) {
+function call(method, path, { body, key, admission, time, read = true } = {}) {
   const headers = { "Accept-Encoding": "gzip", "Content-Type": "application/json" };
   if (key) headers["Idempotency-Key"] = key;
+  if (admission) headers["X-Admission-Token"] = admission;
   const res = http.request(method, API + path, body && JSON.stringify(body), {
     headers,
     responseType: read ? "text" : "none",
@@ -61,6 +64,18 @@ function persist(method, path, options) {
 
 const newKey = (what) => `${what}-${__VU}-${Math.random().toString(36).slice(2)}`;
 
+/** Goes through the waiting room and returns the admission token. */
+function enter() {
+  const giveUpAt = Date.now() + PATIENCE * 1000;
+  let res = persist("POST", `/events/${EVENT}/queue`, { time: queueTime });
+  while (res.status === 200 && Date.now() < giveUpAt) {
+    const status = res.json();
+    if (status.status === "admitted") return status.admission_token;
+    sleep(status.poll_after_ms / 1000);
+    res = persist("GET", `/events/${EVENT}/queue`, { time: queueTime });
+  }
+}
+
 /** Waits like a person with the page open, which keeps loading the seat map. */
 function wait(seconds) {
   const end = Date.now() + seconds * 1000;
@@ -81,7 +96,7 @@ function pickSeats() {
   return { seats: free.slice(start, start + count), soldOut: all.every((s) => s.state === "sold") };
 }
 
-function findHold() {
+function findHold(admission) {
   const giveUpAt = Date.now() + PATIENCE * 1000;
   while (Date.now() < giveUpAt) {
     const { seats, soldOut } = pickSeats();
@@ -91,8 +106,9 @@ function findHold() {
       continue;
     }
     sleep(between(1, 3)); // choosing
-    const res = persist("POST", `/events/${EVENT}/holds`, { body: { seat_ids: seats }, key: newKey("hold"), time: holdTime });
+    const res = persist("POST", `/events/${EVENT}/holds`, { body: { seat_ids: seats }, key: newKey("hold"), admission, time: holdTime });
     if (res.status === 201) return { hold: res.json() };
+    if (res.status === 403) return { outcome: "admission_refused" };
     if (res.status === 409) seatsUnavailable.add(1);
     else sleep(REFRESH);
   }
@@ -146,7 +162,9 @@ function shop() {
   const signIn = persist("POST", "/session", { body: { email }, time: signInTime, read: false });
   if (signIn.status !== 200) return { outcome: "could_not_sign_in" };
 
-  const found = findHold();
+  const admission = enter();
+  if (!admission) return { outcome: "never_admitted" };
+  const found = findHold(admission);
   if (!found.hold) return found;
   const choice = Math.random();
   if (choice < 0.15) return walkAway(found.hold);

@@ -1,4 +1,4 @@
-// Package testdb gives tests a real Postgres in a container. Only tests import it.
+// Package testdb gives tests a real Postgres and Redis in containers. Only tests import it.
 package testdb
 
 import (

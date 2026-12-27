@@ -26,6 +26,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
 // These tests start the api and the worker as real processes and end them with
@@ -35,6 +36,7 @@ import (
 const (
 	runAsVariable = "SEATGATE_TEST_RUN_AS"
 	crashSecret   = "whsec_crash_test"
+	crashTokenKey = "another key that only the crash tests use"
 )
 
 // theatre is a database, a fake Stripe and the way webhooks get in.
@@ -68,6 +70,8 @@ func newTheatre(t *testing.T, webhooksLost float64) *theatre {
 		"DATABASE_URL="+th.pool.Config().ConnString(),
 		"STRIPE_SECRET_KEY=sk_test_fake", "STRIPE_API_BASE="+server.URL, "STRIPE_WEBHOOK_SECRET="+crashSecret,
 		"SESSION_KEY=a key that only the crash tests use", "INSECURE_COOKIES=true",
+		// Nobody listens there. Buying must work without Redis.
+		"TOKEN_KEY="+crashTokenKey, "REDIS_URL=redis://127.0.0.1:1",
 	)
 	return th
 }
@@ -342,10 +346,12 @@ func TestCrashOfTheAPI(t *testing.T) {
 			jar, err := cookiejar.New(nil)
 			require.NoError(t, err)
 			browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+			admission := ""
 			post := func(url, body string) (*http.Response, error) {
 				req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 				require.NoError(t, err)
 				req.Header.Set("Idempotency-Key", "key for "+req.URL.Path)
+				req.Header.Set("X-Admission-Token", admission)
 				res, err := browser.Do(req)
 				if err == nil {
 					res.Body.Close()
@@ -355,6 +361,9 @@ func TestCrashOfTheAPI(t *testing.T) {
 			res, err := post(url+"/api/session", `{"email":"crash@example.com"}`)
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, res.StatusCode)
+			admission, err = waitroom.NewTokens([]byte(crashTokenKey)).NewAdmission(
+				eventID, testdb.QueryOne[uuid.UUID](t, th.pool, `SELECT id FROM users`), time.Now().Add(time.Minute))
+			require.NoError(t, err)
 			res, err = post(url+"/api/events/"+eventID.String()+"/holds", fmt.Sprintf(`{"seat_ids":[%d,%d]}`, seats[0], seats[1]))
 			require.NoError(t, err)
 			require.Equal(t, http.StatusCreated, res.StatusCode)

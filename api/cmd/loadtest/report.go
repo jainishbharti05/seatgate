@@ -14,6 +14,7 @@ import (
 var latencies = []struct{ metric, name string }{
 	{"seat_map_ms", "Load the seat map"},
 	{"sign_in_ms", "Sign in"},
+	{"queue_ms", "Join the waiting room"},
 	{"hold_ms", "Hold seats"},
 	{"checkout_ms", "Start checkout (*)"},
 	{"confirm_ms", "Card accepted to booking confirmed (*)"},

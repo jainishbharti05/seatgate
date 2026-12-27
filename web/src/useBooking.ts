@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { forgetAdmission, getAdmission, type Place } from "./admission";
 import { api, ApiError, isUnanswered, serverNow, type Checkout, type Event, type Hold, type SeatMap, type User } from "./api";
 import { count } from "./format";
 
@@ -35,6 +36,10 @@ export function useBooking(eventId: string) {
   const [authorized, setAuthorized] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Set while the visitor is in the waiting room, and this ends the wait.
+  const [place, setPlace] = useState<Place>();
+  const waiting = useRef<AbortController>(undefined);
+  useEffect(() => () => waiting.current?.abort(), []);
 
   // The last attempt to hold seats, kept until the server has clearly
   // answered. Trying the same seats again then uses the same key, so an answer
@@ -193,19 +198,55 @@ export function useBooking(eventId: string) {
     });
   }, [maxSeats]);
 
+  /** Waits in the waiting room if necessary, and returns the admission. */
+  async function admission(): Promise<string> {
+    const controller = new AbortController();
+    waiting.current = controller;
+    try {
+      return await getAdmission(eventId, setPlace, controller.signal);
+    } finally {
+      waiting.current = undefined;
+      setPlace(undefined);
+    }
+  }
+
+  async function leaveQueue() {
+    waiting.current?.abort();
+    // If this fails, the server drops the place once nobody asks for it.
+    await api.leaveQueue(eventId).catch(() => {});
+  }
+
   /** Holds the selected seats, after signing in if an email is given. */
   async function holdSeats(email?: string) {
     setBusy(true);
     setNotice(undefined);
-    const seatIds = [...selected].sort((a, b) => a - b);
+    let seatIds: number[] = [];
     try {
       if (email !== undefined) setUser(await api.signIn(email));
-      const seats = seatIds.join();
-      if (attempt.current?.seats !== seats) attempt.current = { key: crypto.randomUUID(), seats };
-      setHold(await api.createHold(eventId, seatIds, attempt.current.key));
+      for (let firstTry = true; ; firstTry = false) {
+        const token = await admission();
+        // Read now, because others can take seats while the visitor waits.
+        seatIds = [...latestSelected.current].sort((a, b) => a - b);
+        if (seatIds.length === 0) {
+          setNotice("It's your turn. The seats you had chosen are gone, so pick others.");
+          return;
+        }
+        const seats = seatIds.join();
+        if (attempt.current?.seats !== seats) attempt.current = { key: crypto.randomUUID(), seats };
+        try {
+          setHold(await api.createHold(eventId, seatIds, attempt.current.key, token));
+          break;
+        } catch (error) {
+          const refused = error instanceof ApiError && error.code.startsWith("admission_");
+          if (refused) forgetAdmission(eventId);
+          if (!refused || !firstTry) throw error;
+          attempt.current = undefined;
+        }
+      }
       attempt.current = undefined;
       setSelected(new Set());
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return; // left the queue
       if (isUnanswered(error)) {
         setNotice("The server didn't answer. Try again, you won't hold the seats twice.");
         return;
@@ -258,13 +299,14 @@ export function useBooking(eventId: string) {
         return;
       }
     }
+    forgetAdmission(eventId); // it is for this user only
     setUser(undefined);
     setHold(undefined);
   }
 
   return {
-    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy,
-    toggle, holdSeats, release, signOut,
+    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy, place,
+    toggle, holdSeats, leaveQueue, release, signOut,
     pay: () => hold && startCheckout(hold),
     onAuthorized: useCallback(() => setAuthorized(true), []),
     buyMore: () => setHold(undefined),

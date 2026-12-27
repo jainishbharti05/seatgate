@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
 // TestMain lets the test binary also be the real program, so tests can start it
@@ -43,14 +44,15 @@ func TestCommandsNameTheSettingsTheyMiss(t *testing.T) {
 		return map[string]string{"DATABASE_URL": "postgres://x"}[name]
 	}
 	err := run(t.Context(), []string{"api"}, getenv, io.Discard)
-	for _, name := range []string{"SESSION_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"} {
+	for _, name := range []string{"SESSION_KEY", "TOKEN_KEY", "REDIS_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"} {
 		require.ErrorContains(t, err, name+" is required")
 	}
 	err = run(t.Context(), []string{"worker"}, getenv, io.Discard)
 	require.ErrorContains(t, err, "STRIPE_SECRET_KEY is required")
+	require.ErrorContains(t, err, "REDIS_URL is required")
 }
 
-func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
+func TestWorkerExpiresHoldsAdmitsPeopleAndStopsWhenAsked(t *testing.T) {
 	pool := testdb.OwnPool(t)
 	var holdID uuid.UUID
 	require.NoError(t, pool.QueryRow(t.Context(), `
@@ -62,12 +64,20 @@ func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
 		INSERT INTO holds (event_id, user_id, total_cents, expires_at)
 		SELECT e.id, u.id, 5000, now() + interval '1 second' FROM e, u RETURNING id`).Scan(&holdID))
 
+	// Someone waits, because admissions are paused until the worker starts.
+	eventID, user := testdb.QueryOne[uuid.UUID](t, pool, `UPDATE events SET admit_per_minute = 0 RETURNING id`), uuid.New()
+	room := waitroom.NewRoom(testdb.Redis(t), pool, waitroom.NewTokens([]byte("a key that only this test uses")), slog.New(slog.DiscardHandler))
+	place, err := room.Join(t.Context(), eventID, user)
+	require.NoError(t, err)
+	require.Equal(t, "waiting", place.Status)
+	testdb.Exec(t, pool, `UPDATE events SET admit_per_minute = 100`)
+
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	stopped := make(chan error, 1)
 	getenv := func(name string) string {
 		return map[string]string{
-			"DATABASE_URL": pool.Config().ConnString(), "STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
+			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
 		}[name]
 	}
 	go func() { stopped <- run(ctx, []string{"worker"}, getenv, io.Discard) }()
@@ -76,6 +86,9 @@ func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
 		var status string
 		require.NoError(c, pool.QueryRow(t.Context(), `SELECT status FROM holds WHERE id = $1`, holdID).Scan(&status))
 		require.Equal(c, "expired", status)
+		place, err := room.Poll(t.Context(), eventID, user, "")
+		require.NoError(c, err)
+		require.Equal(c, "admitted", place.Status)
 	}, 10*time.Second, 50*time.Millisecond)
 
 	stop()

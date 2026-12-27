@@ -16,6 +16,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
 // apiError is an error with a public code and message.
@@ -65,6 +66,14 @@ var publicErrors = []struct {
 	{hold.ErrAlreadyBooked, newError(http.StatusConflict, "already_booked", "These seats are already booked.")},
 	{payment.ErrHoldEnded, newError(http.StatusGone, "hold_ended", "Your hold ran out or was released. You have not been charged.")},
 	{payment.ErrProvider, newError(http.StatusBadGateway, "payment_provider_error", "The payment could not be started. Your seats are still held, so please try again.")},
+	{waitroom.ErrEventNotFound, errNotFound},
+	{waitroom.ErrLobbyNotOpen, newError(http.StatusConflict, "lobby_not_open", "The waiting room has not opened yet.")},
+	{waitroom.ErrSaleEnded, newError(http.StatusConflict, "sale_ended", "The sale for this event has ended.")},
+	{waitroom.ErrNotQueued, newError(http.StatusNotFound, "not_queued", "You are not in the waiting room.")},
+	{waitroom.ErrUnavailable, errUnavailable},
+	{waitroom.ErrAdmissionRequired, newError(http.StatusForbidden, "admission_required", "Go through the waiting room first.")},
+	{waitroom.ErrAdmissionExpired, newError(http.StatusForbidden, "admission_expired", "Your turn has ended. Join the waiting room again.")},
+	{waitroom.ErrAdmissionInvalid, newError(http.StatusForbidden, "admission_invalid", "This admission is not for you or not for this event.")},
 	{payment.ErrInvalidWebhook, invalidRequest("The signature is not valid.")},
 }
 

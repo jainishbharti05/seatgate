@@ -19,6 +19,11 @@ func (s *server) createHold(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	// Checked before anything else, so people who skip the queue cost nothing.
+	if err := s.Admissions.CheckAdmission(r.Header.Get("X-Admission-Token"), eventID, userID(r)); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
 	key, err := idempotencyKey(r)
 	if err != nil {
 		s.writeError(w, r, err)
