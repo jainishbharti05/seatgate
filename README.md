@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. The first load test comes next, and then the waiting room. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In the first load test, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). The waiting room comes next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -43,6 +43,8 @@ make lint
 Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to the real Stripe sandbox and expects the same answers.
 
 `make test-browser` buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
+
+`make load-spike` sends 1,000 shoppers for 500 seats at once, through nginx and two api instances. Afterwards it compares what each of them was told with Postgres and `fakepay`, and prints latencies. It takes about 2 minutes, needs only Docker and uses a database of its own. `make up` brings yours back.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 

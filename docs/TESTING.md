@@ -65,12 +65,17 @@ k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandb
 
 Each virtual user signs in, queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
 
-**Pass conditions**, as k6 thresholds and a check script:
+In `spike`, holds last 20 seconds and payments 60, instead of 5 and 10 minutes. Abandoned seats then come back while people still look for them, and a run takes about 2 minutes. `spike` has no queue or tokens, because it is the test without protection.
+
+Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest` then waits until all payments are finished and compares those notes with Postgres and `fakepay`.
+
+**Pass conditions**, checked by that program:
 
 - The four audit queries return zero rows.
 - For every seat, the number of virtual users who were told "confirmed" is 0 or 1. This doesn't rely on the database constraint, so it is the real evidence.
-- Confirmed bookings counted by k6 equal those in Postgres, and equal captures in `fakepay`.
-- No abandoned seat stays taken more than 1 second past its expiry.
+- The holds and seats that users were told are confirmed are the same as the bookings in Postgres, and the amounts are the same as the captures in `fakepay`.
+- No abandoned hold is still open 1 second past its expiry.
+- Every user reported back and something was sold, so a broken script can't pass.
 - Server errors are below 0.1%. 409 and 429 are counted separately.
 - p95 targets: 150 ms for creating a hold, 50 ms for a queue poll. These are goals, and the README publishes whatever is measured.
 

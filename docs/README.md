@@ -16,4 +16,5 @@ Reference:
 - [openapi.yaml](openapi.yaml): the HTTP API
 - [FAILURE_MODES.md](FAILURE_MODES.md): what happens when each part breaks
 - [TESTING.md](TESTING.md): how the claims are proven
+- [LOAD_TESTS.md](LOAD_TESTS.md): measured results
 - [REPO_LAYOUT.md](REPO_LAYOUT.md): folders, Go packages, `.env.example`, `.gitignore`

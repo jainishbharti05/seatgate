@@ -1,0 +1,68 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"text/tabwriter"
+	"time"
+)
+
+// latencies are the measurements of loadtest/spike.js, in the order of a
+// purchase.
+var latencies = []struct{ metric, name string }{
+	{"seat_map_ms", "Load the seat map"},
+	{"sign_in_ms", "Sign in"},
+	{"hold_ms", "Hold seats"},
+	{"checkout_ms", "Start checkout (*)"},
+	{"confirm_ms", "Card accepted to booking confirmed (*)"},
+}
+
+func write(out io.Writer, r run, k6 summary, results []result, machine, commit string) {
+	sold := 0
+	for _, b := range r.bookings {
+		sold += len(b.SeatIDs)
+	}
+	outcomes := map[string]int{}
+	for _, s := range r.shoppers {
+		outcomes[s.Outcome]++
+	}
+
+	fmt.Fprintf(out, "\n%d shoppers, %d of %d seats sold in %d bookings, %s\n", r.users, sold, r.seats, len(r.bookings),
+		(time.Duration(k6.State.Milliseconds) * time.Millisecond).Round(time.Second))
+	fmt.Fprintf(out, "Commit %s on %s, with k6 on the same machine\n\n", commit, machine)
+
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(table, "Milliseconds\tp50\tp95\tp99\tmax\trequests\t")
+	for _, l := range latencies {
+		v := func(field string) float64 { return k6.value(l.metric, field) }
+		fmt.Fprintf(table, "%s\t%.1f\t%.1f\t%.1f\t%.1f\t%.0f\t\n", l.name, v("med"), v("p(95)"), v("p(99)"), v("max"), v("count"))
+	}
+	table.Flush()
+	fmt.Fprintln(out, "(*) includes the 200 to 800 ms that fakepay takes for each answer")
+
+	fmt.Fprintf(out, "\n%.0f requests, %.0f per second. %.3f%% failed on our side.\n",
+		k6.value("http_reqs", "count"), k6.value("http_reqs", "rate"), 100*r.serverErrors)
+	fmt.Fprintf(out, "%.0f holds were refused because someone else was faster.\n", k6.value("seats_unavailable", "count"))
+	fmt.Fprintf(out, "The sweeper ended the slowest expired hold after %d ms.\n", r.slowestRelease.Milliseconds())
+	for _, outcome := range slices.Sorted(maps.Keys(outcomes)) {
+		fmt.Fprintf(out, "  %5d %s\n", outcomes[outcome], outcome)
+	}
+	fmt.Fprintln(out)
+
+	for _, result := range results {
+		if len(result.problems) == 0 {
+			fmt.Fprintln(out, "  ok  ", result.name)
+			continue
+		}
+		fmt.Fprintln(out, "  FAIL", result.name)
+		for i, problem := range result.problems {
+			if i == 5 {
+				fmt.Fprintf(out, "         and %d more\n", len(result.problems)-i)
+				break
+			}
+			fmt.Fprintln(out, "        ", problem)
+		}
+	}
+}

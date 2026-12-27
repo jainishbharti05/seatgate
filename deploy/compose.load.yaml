@@ -1,0 +1,32 @@
+# Added to compose.yaml by `make load-spike`. Payments always go to fakepay.
+services:
+  # Its own data, so thousands of made-up shoppers don't end up in yours.
+  postgres:
+    volumes: ["postgres-load-data:/var/lib/postgresql"]
+
+  fakepay:
+    environment:
+      DECLINE_RATE: 0.05
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    volumes:
+      - ../loadtest:/scripts:ro
+      - ../loadtest/results/spike:/results
+
+  # Creates the event before the test and checks the results after it.
+  loadtest:
+    image: seatgate-loadtest
+    build: {context: ../api, target: loadtest}
+    profiles: [load]
+    environment:
+      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+      STRIPE_API_BASE: http://fakepay:8090
+      STRIPE_SECRET_KEY: sk_test_local
+      COMMIT: ${COMMIT:-}
+      MACHINE: ${MACHINE:-}
+    volumes: ["../loadtest/results/spike:/results:ro"]
+
+volumes:
+  postgres-load-data:
