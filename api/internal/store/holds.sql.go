@@ -76,6 +76,44 @@ func (q *Queries) ExpireStaleHoldsForRequest(ctx context.Context, arg ExpireStal
 	return count, err
 }
 
+const getHold = `-- name: GetHold :one
+SELECT h.id, h.event_id, h.total_cents, h.expires_at,
+       (CASE WHEN h.status IN ('active', 'paying') AND h.expires_at <= now() THEN 'expired'
+             ELSE h.status END)::text AS status,
+       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids
+FROM holds h
+WHERE h.id = $1 AND h.user_id = $2
+`
+
+type GetHoldParams struct {
+	HoldID uuid.UUID
+	UserID uuid.UUID
+}
+
+type GetHoldRow struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	TotalCents int64
+	ExpiresAt  time.Time
+	Status     string
+	SeatIds    []int64
+}
+
+// Like the seat map, this shows an expired hold as expired before it is swept.
+func (q *Queries) GetHold(ctx context.Context, arg GetHoldParams) (GetHoldRow, error) {
+	row := q.db.QueryRow(ctx, getHold, arg.HoldID, arg.UserID)
+	var i GetHoldRow
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.TotalCents,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.SeatIds,
+	)
+	return i, err
+}
+
 const holdRules = `-- name: HoldRules :one
 
 SELECT hold_seconds, max_seats_per_hold FROM events WHERE id = $1
@@ -217,6 +255,23 @@ func (q *Queries) LockSeats(ctx context.Context, arg LockSeatsParams) ([]LockSea
 		return nil, err
 	}
 	return items, nil
+}
+
+const openHoldID = `-- name: OpenHoldID :one
+SELECT id FROM holds
+WHERE event_id = $1 AND user_id = $2 AND status IN ('active', 'paying')
+`
+
+type OpenHoldIDParams struct {
+	EventID uuid.UUID
+	UserID  uuid.UUID
+}
+
+func (q *Queries) OpenHoldID(ctx context.Context, arg OpenHoldIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, openHoldID, arg.EventID, arg.UserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const releaseHold = `-- name: ReleaseHold :one

@@ -89,6 +89,19 @@ SELECT count(*) FROM released;
 -- name: HoldStatus :one
 SELECT status FROM holds WHERE id = @hold_id AND user_id = @user_id;
 
+-- name: OpenHoldID :one
+SELECT id FROM holds
+WHERE event_id = @event_id AND user_id = @user_id AND status IN ('active', 'paying');
+
+-- name: GetHold :one
+-- Like the seat map, this shows an expired hold as expired before it is swept.
+SELECT h.id, h.event_id, h.total_cents, h.expires_at,
+       (CASE WHEN h.status IN ('active', 'paying') AND h.expires_at <= now() THEN 'expired'
+             ELSE h.status END)::text AS status,
+       ARRAY(SELECT c.seat_id FROM seat_claims c WHERE c.hold_id = h.id ORDER BY c.seat_id)::bigint[] AS seat_ids
+FROM holds h
+WHERE h.id = @hold_id AND h.user_id = @user_id;
+
 -- name: SweepExpiredHolds :one
 -- SKIP LOCKED lets several workers sweep at once, and leaves alone a hold that
 -- is being paid for at this moment.

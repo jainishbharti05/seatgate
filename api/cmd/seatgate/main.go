@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
@@ -27,11 +29,13 @@ import (
 
 const (
 	// docs/ARCHITECTURE.md lists the pools.
-	readPoolSize   = 8
-	workerPoolSize = 8
+	bookingPoolSize = 20
+	readPoolSize    = 8
+	workerPoolSize  = 8
 
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
+	cleanupInterval = time.Hour
 )
 
 // main only connects run to the real process. run returns errors instead of
@@ -76,18 +80,41 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	holds := hold.NewService(pool)
 
 	logger.Info("worker started")
-	worker.Every(ctx, logger, "sweep expired holds", sweepInterval, func(ctx context.Context) error {
-		swept, err := holds.Sweep(ctx)
-		if swept > 0 {
-			logger.Info("expired holds", "count", swept)
-		}
-		return err
+	var jobs sync.WaitGroup
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "sweep expired holds", sweepInterval, func(ctx context.Context) error {
+			swept, err := holds.Sweep(ctx)
+			if swept > 0 {
+				logger.Info("expired holds", "count", swept)
+			}
+			return err
+		})
 	})
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "delete old idempotency keys", cleanupInterval, func(ctx context.Context) error {
+			deleted, err := holds.DeleteOldKeys(ctx)
+			if deleted > 0 {
+				logger.Info("deleted old idempotency keys", "count", deleted)
+			}
+			return err
+		})
+	})
+	jobs.Wait()
 	logger.Info("worker stopped")
 	return nil
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if len(cfg.SessionKey) == 0 {
+		return errors.New("SESSION_KEY is required")
+	}
+	// Separate pools, so people looking at the seat map can't use up the
+	// connections that bookings need.
+	bookingPool, err := store.NewPool(ctx, cfg.DatabaseURL, bookingPoolSize)
+	if err != nil {
+		return err
+	}
+	defer bookingPool.Close()
 	readPool, err := store.NewPool(ctx, cfg.DatabaseURL, readPoolSize)
 	if err != nil {
 		return err
@@ -98,7 +125,13 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return serve(ctx, logger, ln, httpapi.New(logger, event.NewService(readPool)))
+	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
+		Logger:        logger,
+		Events:        event.NewService(readPool),
+		Holds:         hold.NewService(bookingPool),
+		Auth:          auth.NewService(readPool, cfg.SessionKey),
+		SecureCookies: cfg.SecureCookies,
+	}))
 }
 
 // serve answers requests until ctx is cancelled, then stops accepting new

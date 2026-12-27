@@ -42,7 +42,7 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 			if r.URL.Path == "/healthz" {
 				level = slog.LevelDebug // called every few seconds
 			}
-			s.logger.Log(r.Context(), level, "request",
+			s.Logger.Log(r.Context(), level, "request",
 				"request_id", requestID(r.Context()),
 				"method", r.Method,
 				"path", r.URL.Path,
@@ -80,4 +80,18 @@ func withTimeout(d time.Duration) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// refuseOtherSites stops another website from using a visitor's session. Go's
+// CrossOriginProtection checks headers that browsers add and pages can't fake.
+func (s *server) refuseOtherSites(next http.Handler) http.Handler {
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.writeError(w, r, errCrossOrigin)
+	}))
+	return protection.Handler(next)
+}
+
+func limitBody(next http.Handler) http.Handler {
+	return http.MaxBytesHandler(next, maxBodyBytes)
 }

@@ -30,7 +30,7 @@ func TestGetSeatsMatchesTheOpenAPIFile(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pool.Exec(t.Context(), string(seed))
 	require.NoError(t, err)
-	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(pool))
+	api := newAPI(event.NewService(pool))
 
 	req, res := get(t, api, "/api/events/"+demoEvent+"/seats")
 	require.Equal(t, http.StatusOK, res.Code)
@@ -48,7 +48,7 @@ func TestGetSeatsMatchesTheOpenAPIFile(t *testing.T) {
 }
 
 func TestUnknownOrMalformedEventIsNotFound(t *testing.T) {
-	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(testdb.Pool(t)))
+	api := newAPI(event.NewService(testdb.Pool(t)))
 
 	req, res := get(t, api, "/api/events/"+uuid.New().String()+"/seats")
 	requireError(t, res, http.StatusNotFound, "not_found")
@@ -62,7 +62,7 @@ func TestUnreachablePostgresIsUnavailable(t *testing.T) {
 	pool, err := store.NewPool(t.Context(), "postgres://seatgate@127.0.0.1:1/seatgate", 1)
 	require.NoError(t, err)
 	defer pool.Close()
-	api := httpapi.New(slog.New(slog.DiscardHandler), event.NewService(pool))
+	api := newAPI(event.NewService(pool))
 
 	_, res := get(t, api, "/api/events/"+demoEvent+"/seats")
 	requireError(t, res, http.StatusServiceUnavailable, "unavailable")
@@ -73,6 +73,13 @@ func TestUnreachablePostgresIsUnavailable(t *testing.T) {
 type events func(context.Context) (event.SeatMap, error)
 
 func (f events) SeatMap(ctx context.Context, _ uuid.UUID) (event.SeatMap, error) { return f(ctx) }
+func (f events) List(context.Context) ([]event.Event, error)                     { panic("not used") }
+func (f events) Get(context.Context, uuid.UUID) (event.Event, error)             { panic("not used") }
+
+// newAPI is for tests that only read events.
+func newAPI(events httpapi.Events) http.Handler {
+	return httpapi.New(httpapi.Deps{Logger: slog.New(slog.DiscardHandler), Events: events})
+}
 
 func TestUnexpectedErrorsAreLoggedButNotShown(t *testing.T) {
 	cases := map[string]events{
@@ -82,7 +89,7 @@ func TestUnexpectedErrorsAreLoggedButNotShown(t *testing.T) {
 	for name, failure := range cases {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
-			api := httpapi.New(slog.New(slog.NewJSONHandler(&logs, nil)), failure)
+			api := httpapi.New(httpapi.Deps{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Events: failure})
 
 			_, res := get(t, api, "/api/events/"+demoEvent+"/seats")
 			requestID := requireError(t, res, http.StatusInternalServerError, "internal")
@@ -94,7 +101,7 @@ func TestUnexpectedErrorsAreLoggedButNotShown(t *testing.T) {
 }
 
 func TestRequestsHaveADeadline(t *testing.T) {
-	api := httpapi.New(slog.New(slog.DiscardHandler), events(func(ctx context.Context) (event.SeatMap, error) {
+	api := newAPI(events(func(ctx context.Context) (event.SeatMap, error) {
 		_, ok := ctx.Deadline()
 		require.True(t, ok)
 		return event.SeatMap{}, context.DeadlineExceeded
@@ -104,7 +111,7 @@ func TestRequestsHaveADeadline(t *testing.T) {
 }
 
 func TestUnknownRoutesUseTheErrorFormat(t *testing.T) {
-	api := httpapi.New(slog.New(slog.DiscardHandler), nil)
+	api := newAPI(nil)
 
 	_, res := get(t, api, "/api/nothing")
 	requireError(t, res, http.StatusNotFound, "not_found")
@@ -115,13 +122,13 @@ func TestUnknownRoutesUseTheErrorFormat(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
-	_, res := get(t, httpapi.New(slog.New(slog.DiscardHandler), nil), "/healthz")
+	_, res := get(t, newAPI(nil), "/healthz")
 	require.Equal(t, http.StatusOK, res.Code)
 }
 
 func TestEachRequestIsLoggedOnce(t *testing.T) {
 	var logs bytes.Buffer
-	api := httpapi.New(slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+	api := httpapi.New(httpapi.Deps{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
 	_, res := get(t, api, "/api/nothing")
 
 	var line map[string]any

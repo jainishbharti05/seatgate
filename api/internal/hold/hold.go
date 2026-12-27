@@ -28,6 +28,7 @@ var (
 	ErrHoldExists       = errors.New("the user already has an open hold for this event")
 	ErrNotFound         = errors.New("hold not found")
 	ErrAlreadyBooked    = errors.New("the hold is already booked")
+	ErrUnknownUser      = errors.New("the user does not exist")
 )
 
 const (
@@ -36,17 +37,29 @@ const (
 	// sweepBatch keeps each sweep transaction short, so it holds few locks.
 	sweepBatch = 500
 
-	lockNotAvailable = "55P03" // the Postgres error code for a failed NOWAIT
+	// Postgres error codes.
+	lockNotAvailable    = "55P03" // a failed NOWAIT
+	foreignKeyViolation = "23503"
+
+	currency = "usd" // a constraint on events allows nothing else
 )
 
-// Hold is a set of seats reserved for one user until ExpiresAt.
+// ExistsError is an ErrHoldExists that says which hold is in the way.
+type ExistsError struct{ HoldID uuid.UUID }
+
+func (e *ExistsError) Error() string { return ErrHoldExists.Error() }
+func (e *ExistsError) Unwrap() error { return ErrHoldExists }
+
+// Hold is a set of seats reserved for one user until ExpiresAt. It is the Hold
+// schema in docs/openapi.yaml.
 type Hold struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	Status     string // active, paying, booked, released or expired
-	SeatIDs    []int64
-	TotalCents int64
-	ExpiresAt  time.Time
+	ID         uuid.UUID `json:"id"`
+	EventID    uuid.UUID `json:"event_id"`
+	Status     string    `json:"status"` // active, paying, booked, released or expired
+	SeatIDs    []int64   `json:"seat_ids"`
+	TotalCents int64     `json:"total_cents"`
+	Currency   string    `json:"currency"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 type Service struct {
@@ -60,14 +73,14 @@ func NewService(pool *pgxpool.Pool) *Service {
 
 // Create holds all the given seats for the user, or none of them.
 func (s *Service) Create(ctx context.Context, eventID, userID uuid.UUID, seatIDs []int64) (Hold, error) {
-	seatIDs = slices.Sorted(slices.Values(seatIDs)) // a sorted copy, the caller's slice stays as it was
-	if len(seatIDs) == 0 || len(slices.Compact(slices.Clone(seatIDs))) != len(seatIDs) {
-		return Hold{}, ErrInvalidSeats
+	seatIDs, err := sortedSeats(seatIDs)
+	if err != nil {
+		return Hold{}, err
 	}
 
 	var h Hold
 	// BeginFunc commits if the function returns nil and rolls back otherwise.
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		h, err = create(ctx, s.queries.WithTx(tx), eventID, userID, seatIDs)
 		return err
@@ -76,6 +89,15 @@ func (s *Service) Create(ctx context.Context, eventID, userID uuid.UUID, seatIDs
 		return Hold{}, fmt.Errorf("create hold: %w", err)
 	}
 	return h, nil
+}
+
+// sortedSeats returns a sorted copy, so the caller's slice stays as it was.
+func sortedSeats(seatIDs []int64) ([]int64, error) {
+	seatIDs = slices.Sorted(slices.Values(seatIDs))
+	if len(seatIDs) == 0 || len(slices.Compact(slices.Clone(seatIDs))) != len(seatIDs) {
+		return nil, ErrInvalidSeats
+	}
+	return seatIDs, nil
 }
 
 func create(ctx context.Context, q *store.Queries, eventID, userID uuid.UUID, seatIDs []int64) (Hold, error) {
@@ -128,7 +150,14 @@ func create(ctx context.Context, q *store.Queries, eventID, userID uuid.UUID, se
 		return Hold{}, err
 	}
 	if len(created) == 0 {
-		return Hold{}, ErrHoldExists
+		openID, err := q.OpenHoldID(ctx, store.OpenHoldIDParams{EventID: eventID, UserID: userID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Hold{}, ErrHoldExists // it ended in the last instant
+		}
+		if err != nil {
+			return Hold{}, err
+		}
+		return Hold{}, &ExistsError{HoldID: openID}
 	}
 
 	// The unique index on live claims has the last word. If someone else owns
@@ -146,7 +175,28 @@ func create(ctx context.Context, q *store.Queries, eventID, userID uuid.UUID, se
 		Status:     created[0].Status,
 		SeatIDs:    seatIDs,
 		TotalCents: total,
-		ExpiresAt:  created[0].ExpiresAt,
+		Currency:   currency,
+		ExpiresAt:  created[0].ExpiresAt.UTC(),
+	}, nil
+}
+
+// Get returns one of the user's own holds, whether it is open or has ended.
+func (s *Service) Get(ctx context.Context, userID, holdID uuid.UUID) (Hold, error) {
+	h, err := s.queries.GetHold(ctx, store.GetHoldParams{HoldID: holdID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hold{}, ErrNotFound
+	}
+	if err != nil {
+		return Hold{}, fmt.Errorf("read hold: %w", err)
+	}
+	return Hold{
+		ID:         h.ID,
+		EventID:    h.EventID,
+		Status:     h.Status,
+		SeatIDs:    h.SeatIds,
+		TotalCents: h.TotalCents,
+		Currency:   currency,
+		ExpiresAt:  h.ExpiresAt.UTC(),
 	}, nil
 }
 
@@ -191,7 +241,11 @@ func (s *Service) Sweep(ctx context.Context) (int64, error) {
 	}
 }
 
-func isLockNotAvailable(err error) bool {
+func isLockNotAvailable(err error) bool { return hasCode(err, lockNotAvailable) }
+
+func isForeignKeyViolation(err error) bool { return hasCode(err, foreignKeyViolation) }
+
+func hasCode(err error, code string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
