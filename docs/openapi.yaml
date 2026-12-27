@@ -1,0 +1,631 @@
+openapi: 3.1.0
+info:
+  title: SeatGate API
+  version: 0.1.0
+  license: {name: MIT, identifier: MIT}
+  description: |
+    Money is an integer number of US cents. Times are RFC 3339 in UTC.
+
+    **Idempotency.** `Idempotency-Key` is required on creating a hold and starting
+    checkout. Repeating a successful request with the same key returns the first
+    response with `Idempotency-Replayed: true`. Using a key with a different body
+    or path returns 422 `idempotency_key_reused`. Failed requests are not stored,
+    so repeating one evaluates it again. Keys last 24 hours.
+
+    **Errors.** Every error has the shape of the `Error` schema. Clients should
+    act on `code`, not on `message`. Any endpoint can also return 429
+    `rate_limited` and 503 `unavailable`, both with `Retry-After`.
+servers:
+  - {url: http://localhost:8080, description: Local}
+tags:
+  - {name: session, description: Sign-in}
+  - {name: events, description: Events and seat map}
+  - {name: queue, description: Waiting room}
+  - {name: booking, description: Holds and checkout}
+  - {name: admin, description: Administration}
+  - {name: system, description: Webhooks and health}
+security:
+  - session: []
+paths:
+  /api/session:
+    post:
+      tags: [session]
+      operationId: createSession
+      summary: Sign in with an email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Set-Cookie: {schema: {type: string}, description: "`sg_session`, HttpOnly"}
+          content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooMany"}
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Who am I
+      responses:
+        "200":
+          description: Current user
+          content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    delete:
+      tags: [session]
+      operationId: deleteSession
+      summary: Sign out
+      responses:
+        "204": {description: Signed out}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/events:
+    get:
+      tags: [events]
+      operationId: listEvents
+      summary: List events
+      security: []
+      responses:
+        "200":
+          description: Events, soonest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events: {type: array, items: {$ref: "#/components/schemas/Event"}}
+        "429": {$ref: "#/components/responses/TooMany"}
+  /api/events/{event_id}:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    get:
+      tags: [events]
+      operationId: getEvent
+      summary: Get one event
+      security: []
+      responses:
+        "200":
+          description: The event
+          content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/events/{event_id}/seats:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    get:
+      tags: [events]
+      operationId: getSeats
+      summary: Seat layout and current state
+      security: []
+      responses:
+        "200":
+          description: All sections and seats
+          content: {application/json: {schema: {$ref: "#/components/schemas/SeatMap"}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/events/{event_id}/seats/stream:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    get:
+      tags: [events]
+      operationId: streamSeats
+      summary: Live seat states over server-sent events
+      security: []
+      description: |
+        Sends `event: snapshot` with every seat, then `event: delta` with changed
+        seats at most every 250 ms. The `data` of both is a `SeatStates` object.
+        A comment line is sent every 15 seconds to keep the connection open.
+        After a reconnect the client gets a new snapshot.
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                event: snapshot
+                data: {"seats":[[101,"available"],[102,"held"]]}
+
+                event: delta
+                data: {"seats":[[101,"held"]]}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
+  /api/events/{event_id}/queue:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    post:
+      tags: [queue]
+      operationId: joinQueue
+      summary: Join the waiting room
+      description: Joining again returns the existing place. If there is spare capacity the user is admitted at once.
+      responses:
+        "200":
+          description: Waiting or admitted
+          content: {application/json: {schema: {$ref: "#/components/schemas/QueueStatus"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "`lobby_not_open` or `sale_ended`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+    get:
+      tags: [queue]
+      operationId: pollQueue
+      summary: Check position
+      parameters:
+        - name: X-Queue-Ticket
+          in: header
+          required: false
+          description: The latest ticket. Used only if Redis has lost its data.
+          schema: {type: string}
+      responses:
+        "200":
+          description: Waiting or admitted
+          content: {application/json: {schema: {$ref: "#/components/schemas/QueueStatus"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: "`not_queued`. The client should join."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+    delete:
+      tags: [queue]
+      operationId: leaveQueue
+      summary: Leave the waiting room
+      responses:
+        "204": {description: "Left, or was not waiting"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /api/events/{event_id}/holds:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    post:
+      tags: [booking]
+      operationId: createHold
+      summary: Hold seats, all or none
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - name: X-Admission-Token
+          in: header
+          required: true
+          description: From the waiting room. Must belong to this user and event.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seat_ids]
+              properties:
+                seat_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  uniqueItems: true
+                  description: The event's `max_seats_per_hold` also applies.
+                  items: {type: integer, format: int64}
+      responses:
+        "201":
+          description: Seats held
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Hold"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403":
+          description: "`admission_required`, `admission_expired` or `admission_invalid`. The client goes back to the waiting room."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: |
+            `seats_unavailable`: at least one seat is taken. No seat was held.
+            `hold_exists`: the user already has an open hold. `details.hold_id` has its id.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+              example: {error: {code: seats_unavailable, message: One or more of these seats was just taken., request_id: req_01H}}
+        "422":
+          description: "`unknown_seat`, `too_many_seats` or `idempotency_key_reused`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /api/holds/{hold_id}:
+    parameters: [{$ref: "#/components/parameters/HoldId"}]
+    get:
+      tags: [booking]
+      operationId: getHold
+      summary: Hold, payment and booking status
+      description: The browser polls this after confirming the card. `booking.status` becomes `confirmed` once payment is captured.
+      responses:
+        "200":
+          description: The hold
+          content: {application/json: {schema: {$ref: "#/components/schemas/Hold"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [booking]
+      operationId: releaseHold
+      summary: Release the seats
+      description: Also works during checkout, in which case the payment is cancelled. Releasing a hold that has already ended returns 204.
+      responses:
+        "204": {description: Released}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "`already_booked`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  /api/holds/{hold_id}/checkout:
+    parameters: [{$ref: "#/components/parameters/HoldId"}]
+    post:
+      tags: [booking]
+      operationId: startCheckout
+      summary: Start payment and extend the hold once
+      description: |
+        No admission token is needed. The user's own unexpired hold is the permission.
+        Repeating the call for a hold that is already `paying` returns the same payment.
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      responses:
+        "200":
+          description: Payment ready
+          headers:
+            Idempotency-Replayed: {$ref: "#/components/headers/IdempotencyReplayed"}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "`already_booked`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "410":
+          description: "`hold_ended`. The hold expired or was released."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "422":
+          description: "`idempotency_key_reused`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
+        "502":
+          description: "`payment_provider_error`. The hold is safe. Repeat with the same key."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /api/bookings/{booking_id}:
+    parameters:
+      - {name: booking_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [booking]
+      operationId: getBooking
+      summary: One of my bookings
+      responses:
+        "200":
+          description: The booking
+          content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/admin/session:
+    post:
+      tags: [admin]
+      operationId: createAdminSession
+      summary: Admin sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        "204":
+          description: Signed in
+          headers:
+            Set-Cookie: {schema: {type: string}, description: "`sg_admin`, HttpOnly"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
+  /api/admin/events:
+    post:
+      tags: [admin]
+      operationId: createEvent
+      summary: Create an event and generate its seats
+      security: [{admin: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/NewEvent"}}}
+      responses:
+        "201":
+          description: Created
+          content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/admin/events/{event_id}:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    patch:
+      tags: [admin]
+      operationId: updateEvent
+      summary: Change the admission rate
+      description: Takes effect within 5 seconds. 0 pauses admissions.
+      security: [{admin: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [admit_per_minute]
+              properties:
+                admit_per_minute: {type: integer, minimum: 0, maximum: 100000}
+      responses:
+        "200":
+          description: Updated
+          content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/admin/events/{event_id}/stats:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    get:
+      tags: [admin]
+      operationId: getEventStats
+      summary: Queue and sales now
+      security: [{admin: []}]
+      responses:
+        "200":
+          description: Current numbers
+          content: {application/json: {schema: {$ref: "#/components/schemas/Stats"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /webhooks/stripe:
+    post:
+      tags: [system]
+      operationId: stripeWebhook
+      summary: Receive Stripe events
+      description: Checks the signature on the raw body, stores the event by id and returns. Duplicates also return 200.
+      security: []
+      parameters:
+        - {name: Stripe-Signature, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        "200": {description: Stored or already known}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /healthz:
+    get:
+      tags: [system]
+      operationId: healthz
+      summary: The process is running. Used by the load balancer.
+      security: []
+      responses:
+        "200": {description: Alive}
+        "503": {description: Shutting down}
+  /readyz:
+    get:
+      tags: [system]
+      operationId: readyz
+      summary: State of Postgres and Redis, for people and alerts
+      security: []
+      responses:
+        "200":
+          description: Postgres is reachable. Redis may be degraded.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Readiness"}}}
+        "503":
+          description: Postgres is unreachable
+          content: {application/json: {schema: {$ref: "#/components/schemas/Readiness"}}}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: sg_session}
+    admin: {type: apiKey, in: cookie, name: sg_admin}
+  parameters:
+    EventId: {name: event_id, in: path, required: true, schema: {type: string, format: uuid}}
+    HoldId: {name: hold_id, in: path, required: true, schema: {type: string, format: uuid}}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A new UUID per user action. Keep it when retrying.
+      schema: {type: string, minLength: 8, maxLength: 255}
+  headers:
+    RetryAfter: {description: Seconds to wait, schema: {type: integer, minimum: 1}}
+    IdempotencyReplayed: {description: Present and true when this is a stored response, schema: {type: boolean}}
+  responses:
+    BadRequest:
+      description: "`invalid_request`"
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    Unauthorized:
+      description: "`unauthenticated`"
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    NotFound:
+      description: "`not_found`. Also returned for things that belong to someone else."
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    TooMany:
+      description: "`rate_limited` for this user, or `over_capacity` for everyone"
+      headers: {Retry-After: {$ref: "#/components/headers/RetryAfter"}}
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    Unavailable:
+      description: "`unavailable`. A dependency is down."
+      headers: {Retry-After: {$ref: "#/components/headers/RetryAfter"}}
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            request_id: {type: string}
+            details: {type: object, additionalProperties: true}
+    User:
+      type: object
+      required: [id, email]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+    Event:
+      type: object
+      required: [id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        venue: {type: string}
+        starts_at: {type: string, format: date-time}
+        lobby_opens_at: {type: string, format: date-time}
+        sale_starts_at: {type: string, format: date-time}
+        currency: {type: string, const: usd}
+        admit_per_minute: {type: integer}
+        max_seats_per_hold: {type: integer}
+    SeatState: {type: string, enum: [available, held, sold]}
+    SeatMap:
+      type: object
+      required: [event_id, sections]
+      properties:
+        event_id: {type: string, format: uuid}
+        sections:
+          type: array
+          items:
+            type: object
+            required: [id, name, price_cents, rows]
+            properties:
+              id: {type: integer, format: int64}
+              name: {type: string}
+              price_cents: {type: integer, format: int64, minimum: 50}
+              rows:
+                type: array
+                items:
+                  type: object
+                  required: [label, seats]
+                  properties:
+                    label: {type: string}
+                    seats:
+                      type: array
+                      items:
+                        type: object
+                        required: [id, number, state]
+                        properties:
+                          id: {type: integer, format: int64}
+                          number: {type: integer}
+                          state: {$ref: "#/components/schemas/SeatState"}
+    SeatStates:
+      type: object
+      description: Payload of the `snapshot` and `delta` stream events. Pairs keep the message small.
+      required: [seats]
+      properties:
+        seats:
+          type: array
+          items:
+            type: array
+            prefixItems:
+              - {type: integer, format: int64}
+              - {$ref: "#/components/schemas/SeatState"}
+            minItems: 2
+            maxItems: 2
+    QueueStatus:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [waiting, admitted]}
+        position: {type: integer, minimum: 1, description: When waiting}
+        queue_length: {type: integer, description: When waiting}
+        estimated_wait_seconds: {type: [integer, "null"], description: "When waiting. Null while the sale has not opened or admissions are paused."}
+        poll_after_ms: {type: integer, description: When waiting. Wait this long before the next poll.}
+        ticket: {type: string, description: When waiting. Send as `X-Queue-Ticket` on later polls.}
+        admission_token: {type: string, description: When admitted}
+        admission_expires_at: {type: string, format: date-time, description: When admitted}
+    Hold:
+      type: object
+      required: [id, event_id, status, seat_ids, total_cents, currency, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        event_id: {type: string, format: uuid}
+        status: {type: string, enum: [active, paying, booked, released, expired]}
+        seat_ids: {type: array, items: {type: integer, format: int64}}
+        total_cents: {type: integer, format: int64}
+        currency: {type: string, const: usd}
+        expires_at: {type: string, format: date-time}
+        booking:
+          type: object
+          required: [id, status]
+          properties:
+            id: {type: string, format: uuid}
+            status: {$ref: "#/components/schemas/BookingStatus"}
+    BookingStatus: {type: string, enum: [pending_capture, confirmed, capture_failed]}
+    Checkout:
+      type: object
+      required: [payment_id, client_secret, amount_cents, currency, expires_at]
+      properties:
+        payment_id: {type: string, format: uuid}
+        client_secret: {type: string, description: Passed to Stripe Elements. Never stored or logged by us. It is read from Stripe again on a repeat.}
+        amount_cents: {type: integer, format: int64}
+        currency: {type: string, const: usd}
+        expires_at: {type: string, format: date-time, description: The extended hold expiry}
+    Booking:
+      type: object
+      required: [id, event_id, status, seats, total_cents, currency, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        event_id: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/BookingStatus"}
+        seats:
+          type: array
+          items:
+            type: object
+            required: [id, section, row, number]
+            properties:
+              id: {type: integer, format: int64}
+              section: {type: string}
+              row: {type: string}
+              number: {type: integer}
+        total_cents: {type: integer, format: int64}
+        currency: {type: string, const: usd}
+        created_at: {type: string, format: date-time}
+    NewEvent:
+      type: object
+      required: [name, venue, starts_at, sale_starts_at, admit_per_minute, sections]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        venue: {type: string, minLength: 1, maxLength: 200}
+        starts_at: {type: string, format: date-time}
+        sale_starts_at: {type: string, format: date-time}
+        lobby_opens_at: {type: string, format: date-time, description: Default is 5 minutes before the sale}
+        admit_per_minute: {type: integer, minimum: 0, maximum: 100000}
+        sections:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [name, price_cents, rows, seats_per_row]
+            properties:
+              name: {type: string}
+              price_cents: {type: integer, format: int64, minimum: 50}
+              rows: {type: integer, minimum: 1, maximum: 50}
+              seats_per_row: {type: integer, minimum: 1, maximum: 50}
+    Stats:
+      type: object
+      required: [queue_length, admitted_active, admit_per_minute, seats, revenue_cents, redis_available]
+      properties:
+        queue_length: {type: [integer, "null"], description: Null when Redis is unavailable}
+        admitted_active: {type: [integer, "null"]}
+        admit_per_minute: {type: integer}
+        seats:
+          type: object
+          required: [available, held, sold]
+          properties:
+            available: {type: integer}
+            held: {type: integer}
+            sold: {type: integer}
+        revenue_cents: {type: integer, format: int64, description: Confirmed bookings only}
+        redis_available: {type: boolean}
+    Readiness:
+      type: object
+      required: [postgres, redis]
+      properties:
+        postgres: {type: string, enum: [ok, down]}
+        redis: {type: string, enum: [ok, down]}

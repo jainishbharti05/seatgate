@@ -32,3 +32,23 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Environment files, except the example
+.env.*
+!.env.example
+
+# Node
+node_modules/
+web/dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# Local output
+loadtest/results/*.json
+.DS_Store

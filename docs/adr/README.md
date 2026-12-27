@@ -1,0 +1,18 @@
+# Decision records
+
+| # | Decision | Compared with the first brief |
+| --- | --- | --- |
+| [0001](0001-postgres-owns-seats.md) | Postgres is the only authority on seats | Agree, with one correction to the constraints. |
+| [0002](0002-expiring-holds.md) | Expired holds are cleared by the next buyer, then by a sweeper | Agree with the goal. The mechanism needed a change. |
+| [0003](0003-lock-order-and-nowait.md) | Lock seats in a fixed order and don't wait | New decision, not in the brief. |
+| [0004](0004-authorize-then-capture.md) | Authorize the card, book the seat, then capture | Changes the decision to charge and then refund. |
+| [0005](0005-idempotency-and-webhook-inbox.md) | Idempotency keys and a webhook inbox in Postgres | Agree, with failures not stored. |
+| [0006](0006-waiting-room-in-redis.md) | A waiting room in Redis with a lobby shuffle | Agree with the random window, but moved before the sale opens. |
+| [0007](0007-signed-admission-tokens.md) | Admission tokens are checked when creating a hold | Agree with signed tokens. Changes where they are checked. |
+| [0008](0008-overload.md) | Refuse early when over capacity | Agree. |
+| [0009](0009-seat-updates-from-postgres.md) | Seat map updates are read from Postgres, not relayed by Redis | Disagree. This replaces the Redis relay. |
+| [0010](0010-redis-lock-comparison.md) | Compare Redis locks and Postgres holds in three runs | Agree, with a third run added. |
+| [0011](0011-stripe-shaped-fake.md) | Load tests use a fake server that speaks Stripe's API | New decision. |
+| [0012](0012-libraries.md) | Go libraries | Agree with nearly all. goose is chosen over golang-migrate. |
+| [0013](0013-hosting-without-extra-cost.md) | Get the numbers without extra cost | Changes the hosting plan, to avoid extra cost. |
+| [0014](0014-email-only-sign-in.md) | Sign in with an email and nothing else | Fills a gap. The brief needs accounts but doesn't list them. |

@@ -1,0 +1,108 @@
+# Repository layout
+
+A `Makefile` at the top makes each acceptance check one command.
+
+```text
+seatgate/
+  Makefile
+  .env.example
+  .gitignore
+  .github/workflows/      ci.yml (tests), loadtest.yml (started by hand)
+  api/
+    go.mod                module github.com/jainishbharti05/seatgate/api
+    Dockerfile
+    sqlc.yaml
+    cmd/
+      seatgate/           main.go: "api", "worker" and "migrate" commands
+      fakepay/            Stripe-shaped test server
+    internal/
+      config/             reads and checks environment variables
+      httpapi/            chi router, handlers, middleware, error format
+      auth/               session cookies
+      event/              events, sections, seats
+      hold/               create, release and expire holds
+      payment/            checkout, confirm, capture, cancel, webhook inbox
+      waitroom/           Lua scripts, tickets, admission tokens
+      seatmap/            snapshot loop and server-sent events
+      ratelimit/          Redis limiter with in-memory fallback
+      worker/             runs the background loops
+      telemetry/          slog, OpenTelemetry
+      store/              sqlc output and transaction helper
+      lockbench/          Redis-lock versions, build tag "lockbench"
+    db/
+      migrations/         goose SQL files
+      queries/            SQL that sqlc reads
+  web/                    React, TypeScript, Vite
+  loadtest/               k6 scripts, check script, stream watcher
+  deploy/
+    compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
+    compose.observability.yaml
+    nginx/
+    terraform/
+  docs/                   this folder
+```
+
+## Go choices, briefly
+
+- **`internal/`** is enforced by the compiler. Code outside `api/` can't import it, so nothing here becomes a public library by accident.
+- **Packages are named after what they do** (`hold`, `payment`), not after layers (`controllers`, `services`). In Go you call `hold.Create`, so the package name is part of the name.
+- **Interfaces live with the code that uses them and stay small.** `payment` defines the few Stripe calls it needs. This is the reverse of Java, where the implementer declares the interface. In Go a type satisfies an interface without saying so.
+- **No dependency injection framework.** `main.go` creates the pools and passes them to constructors.
+- **`context.Context` is the first argument** of anything that does I/O. It carries timeouts and cancellation, so when a browser disconnects, its query stops.
+- **Errors are returned values.** Known cases such as `hold.ErrSeatTaken` are checked with `errors.Is` and turned into HTTP codes in one place.
+- **`go.mod` sits in `api/`**, not at the top, because the Go tools then ignore `web/`.
+
+## `.env.example`
+
+```bash
+# Copy to .env. Never commit .env.
+DATABASE_URL=postgres://seatgate:seatgate@localhost:5432/seatgate?sslmode=disable
+REDIS_URL=redis://localhost:6379/0
+
+# Each: openssl rand -base64 32
+SESSION_KEY=
+TOKEN_KEY=
+
+ADMIN_USERNAME=admin
+# bcrypt hash, never the password itself
+ADMIN_PASSWORD_HASH=
+
+# Sandbox keys only. The server refuses live keys.
+STRIPE_SECRET_KEY=sk_test_replace_me
+STRIPE_WEBHOOK_SECRET=whsec_replace_me
+# Empty means real Stripe sandbox. Set to http://localhost:8090 for fakepay.
+STRIPE_API_BASE=
+
+# Public by design, used in the browser
+VITE_STRIPE_PUBLISHABLE_KEY=pk_test_replace_me
+
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+```
+
+## Additions to `.gitignore`
+
+The file already in the repository covers Go and `.env`. Add:
+
+```gitignore
+# Environment files, except the example
+.env.*
+!.env.example
+
+# Node
+node_modules/
+web/dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# Local output
+loadtest/results/*.json
+.DS_Store
+```
+
+A secret scan runs in CI and in a pre-commit hook, because the repository is public and one leaked key is permanent. GitHub push protection is a second net and should be turned on in the repository settings.

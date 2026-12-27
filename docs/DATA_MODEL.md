@@ -1,0 +1,549 @@
+# Data model
+
+Postgres decides who owns a seat. Nothing in Redis is consulted when a hold is created, a booking is confirmed or a payment is captured.
+
+The SQL on this page was run against Postgres 16.16 and compiled with sqlc 1.32.0 while planning. What was tested, and what was not, is at the end.
+
+## Rules the schema enforces
+
+1. A seat has at most one live claim, whatever stage that claim is at (held, paying or booked). One partial unique index covers all of them.
+2. A seat is in at most one booking. This is a second, independent constraint.
+3. A user has at most one open hold per event.
+4. A hold has at most one payment and at most one booking.
+5. Money is a `bigint` number of cents. There are no floats.
+
+## Tables
+
+```sql
+-- schema
+CREATE TABLE users (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email      text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX users_email_key ON users (lower(email));
+
+CREATE TABLE events (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name                text NOT NULL,
+    venue               text NOT NULL,
+    starts_at           timestamptz NOT NULL,
+    lobby_opens_at      timestamptz NOT NULL,
+    sale_starts_at      timestamptz NOT NULL,
+    currency            text NOT NULL DEFAULT 'usd' CHECK (currency = 'usd'),
+    admit_per_minute    integer NOT NULL CHECK (admit_per_minute BETWEEN 0 AND 100000),
+    hold_seconds        integer NOT NULL DEFAULT 300 CHECK (hold_seconds > 0),
+    payment_seconds     integer NOT NULL DEFAULT 600 CHECK (payment_seconds > 0),
+    max_seats_per_hold  integer NOT NULL DEFAULT 6 CHECK (max_seats_per_hold BETWEEN 1 AND 10),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    CHECK (lobby_opens_at <= sale_starts_at AND sale_starts_at < starts_at)
+);
+
+CREATE TABLE sections (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id    uuid NOT NULL REFERENCES events (id),
+    name        text NOT NULL,
+    price_cents bigint NOT NULL CHECK (price_cents >= 50),
+    position    integer NOT NULL,
+    UNIQUE (event_id, name)
+);
+
+CREATE TABLE seats (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id    uuid NOT NULL REFERENCES events (id),
+    section_id  bigint NOT NULL REFERENCES sections (id),
+    row_label   text NOT NULL,
+    seat_number integer NOT NULL CHECK (seat_number > 0),
+    UNIQUE (section_id, row_label, seat_number)
+);
+CREATE INDEX seats_event_idx ON seats (event_id);
+
+CREATE TABLE holds (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id    uuid NOT NULL REFERENCES events (id),
+    user_id     uuid NOT NULL REFERENCES users (id),
+    status      text NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'paying', 'booked', 'released', 'expired')),
+    total_cents bigint NOT NULL CHECK (total_cents > 0),
+    expires_at  timestamptz NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    closed_at   timestamptz
+);
+-- Rule 3.
+CREATE UNIQUE INDEX holds_one_open_per_user ON holds (event_id, user_id)
+    WHERE status IN ('active', 'paying');
+-- The sweeper reads only this index.
+CREATE INDEX holds_expiry_idx ON holds (expires_at)
+    WHERE status IN ('active', 'paying');
+
+CREATE TABLE seat_claims (
+    hold_id uuid NOT NULL REFERENCES holds (id),
+    seat_id bigint NOT NULL REFERENCES seats (id),
+    live    boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (hold_id, seat_id)
+);
+-- Rule 1. This is the index that prevents overselling.
+CREATE UNIQUE INDEX seat_claims_one_live_per_seat ON seat_claims (seat_id) WHERE live;
+
+CREATE TABLE payments (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hold_id         uuid NOT NULL UNIQUE REFERENCES holds (id),
+    provider_ref    text UNIQUE,
+    amount_cents    bigint NOT NULL CHECK (amount_cents > 0),
+    currency        text NOT NULL CHECK (currency = 'usd'),
+    status          text NOT NULL DEFAULT 'creating' CHECK (status IN (
+                        'creating', 'requires_payment', 'capture_pending', 'captured',
+                        'cancel_pending', 'canceled', 'refund_pending', 'refunded', 'failed')),
+    attempts        integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    last_error      text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now()
+);
+-- The payment worker reads only unfinished rows.
+CREATE INDEX payments_work_idx ON payments (next_attempt_at)
+    WHERE status IN ('creating', 'requires_payment', 'capture_pending', 'cancel_pending', 'refund_pending');
+
+CREATE TABLE bookings (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hold_id     uuid NOT NULL UNIQUE REFERENCES holds (id),
+    event_id    uuid NOT NULL REFERENCES events (id),
+    user_id     uuid NOT NULL REFERENCES users (id),
+    status      text NOT NULL DEFAULT 'pending_capture'
+                CHECK (status IN ('pending_capture', 'confirmed', 'capture_failed')),
+    total_cents bigint NOT NULL CHECK (total_cents > 0),
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX bookings_event_idx ON bookings (event_id);
+
+-- Rule 2. The primary key on seat_id is the constraint.
+CREATE TABLE booking_seats (
+    seat_id    bigint PRIMARY KEY REFERENCES seats (id),
+    booking_id uuid NOT NULL REFERENCES bookings (id)
+);
+CREATE INDEX booking_seats_booking_idx ON booking_seats (booking_id);
+
+CREATE TABLE idempotency_keys (
+    user_id         uuid NOT NULL REFERENCES users (id),
+    key             text NOT NULL CHECK (length(key) BETWEEN 8 AND 255),
+    endpoint        text NOT NULL,
+    request_hash    bytea NOT NULL,
+    response_status integer,
+    response_body   jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, key)
+);
+CREATE INDEX idempotency_keys_created_idx ON idempotency_keys (created_at);
+
+CREATE TABLE webhook_events (
+    event_id        text PRIMARY KEY,
+    type            text NOT NULL,
+    payload         jsonb NOT NULL,
+    received_at     timestamptz NOT NULL DEFAULT now(),
+    processed_at    timestamptz,
+    attempts        integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    last_error      text
+);
+CREATE INDEX webhook_events_work_idx ON webhook_events (next_attempt_at) WHERE processed_at IS NULL;
+```
+
+`seat_claims.live` is true exactly when the parent hold is `active`, `paying` or `booked`. It is a separate column because an index predicate can only look at columns of its own table. Only a transaction that has locked the parent hold may change it. A test checks that the two never drift apart.
+
+### States
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> active: create hold
+    active --> paying: checkout starts, expiry extended once
+    active --> released: user cancels
+    active --> expired: timer
+    paying --> booked: card authorized
+    paying --> released: user cancels
+    paying --> expired: payment window ends
+    booked --> released: capture fails for good
+```
+
+A booking row appears when the card is authorized, as `pending_capture`. It becomes `confirmed` only when Stripe reports the capture succeeded, and only then do we tell the user they have the seats. So a confirmed booking always means a successful payment.
+
+## Creating a hold
+
+One transaction at the default `READ COMMITTED` level. All steps commit together or not at all.
+
+**Step 1. Claim the idempotency key.** If a row comes back, this is a new request. If not, read the stored row and return its response, or 422 if the hash differs. A duplicate that arrives while the first is still running waits on the primary key until the first one finishes.
+
+```sql
+-- name: ClaimIdempotencyKey :execrows
+INSERT INTO idempotency_keys (user_id, key, endpoint, request_hash)
+VALUES (@user_id, @key, @endpoint, @request_hash)
+ON CONFLICT (user_id, key) DO NOTHING;
+```
+
+**Step 2. Reject the common case cheaply.** Most requests in a spike are for seats that are already gone. This check takes no locks and writes nothing. It is only an optimization, and correctness does not depend on it.
+
+```sql
+-- name: CountTakenSeats :one
+SELECT count(*)
+FROM seat_claims c
+JOIN holds h ON h.id = c.hold_id
+WHERE c.live
+  AND c.seat_id = ANY(@seat_ids::bigint[])
+  AND (h.status = 'booked' OR h.expires_at > now());
+```
+
+**Step 3. Lock the seats, in id order, without waiting.** If any seat is locked by another request, Postgres raises error 55P03 and we answer 409. If the row count is less than the number of seats asked for, a seat id was wrong and we answer 422.
+
+```sql
+-- name: LockSeats :many
+SELECT s.id, sec.price_cents
+FROM seats s
+JOIN sections sec ON sec.id = s.section_id
+WHERE s.event_id = @event_id
+  AND s.id = ANY(@seat_ids::bigint[])
+ORDER BY s.id
+FOR NO KEY UPDATE OF s NOWAIT;
+```
+
+**Step 4. Expire stale holds that are in the way.** This covers holds on these seats and this user's own old hold. It is what makes a late sweep harmless.
+
+```sql
+-- name: ExpireStaleHoldsForRequest :one
+WITH stale AS (
+    SELECT h.id
+    FROM holds h
+    WHERE h.status IN ('active', 'paying')
+      AND h.expires_at <= now()
+      AND h.id IN (
+          SELECT c.hold_id FROM seat_claims c
+          WHERE c.live AND c.seat_id = ANY(@seat_ids::bigint[])
+          UNION ALL
+          SELECT o.id FROM holds o
+          WHERE o.event_id = @event_id AND o.user_id = @user_id
+            AND o.status IN ('active', 'paying')
+      )
+    ORDER BY h.id
+    FOR UPDATE
+), expired AS (
+    UPDATE holds h SET status = 'expired', closed_at = now()
+    FROM stale WHERE h.id = stale.id
+    RETURNING h.id
+), freed AS (
+    UPDATE seat_claims c SET live = false
+    FROM expired e WHERE c.hold_id = e.id AND c.live
+    RETURNING c.seat_id
+), cancel AS (
+    UPDATE payments p SET status = 'cancel_pending', next_attempt_at = now(), updated_at = now()
+    FROM expired e WHERE p.hold_id = e.id AND p.status IN ('creating', 'requires_payment')
+    RETURNING p.id
+)
+SELECT count(*) FROM expired;
+```
+
+**Step 5. Insert the hold.** Zero rows means the user already has an open hold for this event, and we answer 409.
+
+```sql
+-- name: InsertHold :many
+INSERT INTO holds (event_id, user_id, total_cents, expires_at)
+VALUES (@event_id, @user_id, @total_cents, now() + make_interval(secs => @hold_seconds::int))
+ON CONFLICT (event_id, user_id) WHERE status IN ('active', 'paying') DO NOTHING
+RETURNING id, expires_at;
+```
+
+**Step 6. Claim the seats.** If fewer rows are inserted than seats requested, roll back everything and answer 409. This gives all or nothing.
+
+```sql
+-- name: InsertSeatClaims :execrows
+INSERT INTO seat_claims (hold_id, seat_id)
+SELECT @hold_id::uuid, unnest(@seat_ids::bigint[])
+ON CONFLICT (seat_id) WHERE live DO NOTHING;
+```
+
+**Step 7. Store the response with the key and commit.**
+
+```sql
+-- name: StoreIdempotentResponse :exec
+UPDATE idempotency_keys
+SET response_status = @response_status, response_body = @response_body
+WHERE user_id = @user_id AND key = @key;
+```
+
+### Why this is safe under concurrent requests
+
+- **Two people want the same seat.** The unique index allows one live claim per seat. Postgres enforces this whatever our code does, so a bug in steps 2 to 4 can cause a wrong 409 but not an oversold seat.
+- **Seats are locked in the same order by everyone.** Two overlapping requests can't each hold what the other needs. With `NOWAIT`, the request that finds a locked seat fails at once, so 1,000 people clicking one seat don't queue up and use every database connection.
+- **At least one overlapping request can win.** `SKIP LOCKED` would not give this. Two requests for seats A and B could each lock one and both fail.
+- **Expiry is decided under the hold's row lock.** After waiting for a lock, Postgres re-checks the `WHERE` clause against the newest version of the row. If checkout extended the hold in the meantime, it no longer matches and stays alive.
+- **`FOR NO KEY UPDATE`, not `FOR UPDATE`.** Inserting into `booking_seats` takes a `KEY SHARE` lock on the seat through its foreign key. That conflicts with `FOR UPDATE` but not with `FOR NO KEY UPDATE`, so bookings and holds don't block each other.
+- **Lock order is always seats, then holds, then payments.** Every transaction follows it.
+
+### What a failed request stores
+
+Failures roll back, so the key is not kept and a retry is evaluated again. This differs from Stripe, which stores errors too. The reason is that a 409 for a busy seat should not be frozen for 24 hours when the seat may free up in seconds.
+
+## Expiring holds (the sweeper)
+
+Runs every second on each worker. `SKIP LOCKED` lets several workers run at once without a leader, and skips a hold that is being paid for at this moment.
+
+```sql
+-- name: SweepExpiredHolds :one
+WITH stale AS (
+    SELECT h.id
+    FROM holds h
+    WHERE h.status IN ('active', 'paying') AND h.expires_at <= now()
+    ORDER BY h.expires_at
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED
+), expired AS (
+    UPDATE holds h SET status = 'expired', closed_at = now()
+    FROM stale WHERE h.id = stale.id
+    RETURNING h.id
+), freed AS (
+    UPDATE seat_claims c SET live = false
+    FROM expired e WHERE c.hold_id = e.id AND c.live
+    RETURNING c.seat_id
+), cancel AS (
+    UPDATE payments p SET status = 'cancel_pending', next_attempt_at = now(), updated_at = now()
+    FROM expired e WHERE p.hold_id = e.id AND p.status IN ('creating', 'requires_payment')
+    RETURNING p.id
+)
+SELECT count(*) FROM expired;
+```
+
+## Releasing a hold
+
+```sql
+-- name: ReleaseHold :one
+WITH released AS (
+    UPDATE holds h SET status = 'released', closed_at = now()
+    WHERE h.id = @hold_id AND h.user_id = @user_id AND h.status IN ('active', 'paying')
+    RETURNING h.id
+), freed AS (
+    UPDATE seat_claims c SET live = false
+    FROM released r WHERE c.hold_id = r.id AND c.live
+    RETURNING c.seat_id
+), cancel AS (
+    UPDATE payments p SET status = 'cancel_pending', next_attempt_at = now(), updated_at = now()
+    FROM released r WHERE p.hold_id = r.id AND p.status IN ('creating', 'requires_payment')
+    RETURNING p.id
+)
+SELECT count(*) FROM released;
+```
+
+## Starting checkout
+
+One transaction: claim the idempotency key, extend the hold, insert the payment, store the response, commit. The Stripe call happens after the commit, so no transaction is open during a network call. If the process dies in between, the payment worker finds the `creating` row and finishes the job.
+
+```sql
+-- name: StartPayment :many
+UPDATE holds h
+SET status = 'paying', expires_at = now() + make_interval(secs => e.payment_seconds)
+FROM events e
+WHERE h.id = @hold_id AND h.user_id = @user_id AND e.id = h.event_id
+  AND h.status = 'active' AND h.expires_at > now()
+RETURNING h.id, h.total_cents, h.expires_at;
+
+-- name: InsertPayment :one
+INSERT INTO payments (hold_id, amount_cents, currency, next_attempt_at)
+VALUES (@hold_id, @amount_cents, 'usd', now() + interval '15 seconds')
+RETURNING id;
+
+-- name: SetPaymentCreated :execrows
+UPDATE payments
+SET provider_ref = @provider_ref, status = 'requires_payment', updated_at = now()
+WHERE id = @id AND status = 'creating';
+
+-- name: SetPaymentRef :exec
+UPDATE payments SET provider_ref = @provider_ref, updated_at = now()
+WHERE id = @id AND provider_ref IS NULL;
+```
+
+A hold can enter `paying` only once, so the extension happens only once. The longest anyone can keep seats without paying is `hold_seconds + payment_seconds`, 15 minutes by default.
+
+If `SetPaymentCreated` changes no row, the hold ended while Stripe was creating the PaymentIntent. `SetPaymentRef` then records the reference so the worker can cancel it.
+
+## Confirming a booking
+
+Runs when a webhook or the payment worker learns that Stripe has authorized the full amount. Both paths call the same code.
+
+```sql
+-- name: LockHoldForPayment :one
+SELECT h.id, h.status, h.event_id, h.user_id, h.total_cents
+FROM payments p JOIN holds h ON h.id = p.hold_id
+WHERE p.provider_ref = @provider_ref
+FOR UPDATE OF h;
+
+-- name: BookHold :one
+WITH booked AS (
+    UPDATE holds h SET status = 'booked', closed_at = now()
+    WHERE h.id = @hold_id AND h.status = 'paying'
+    RETURNING h.id, h.event_id, h.user_id, h.total_cents
+), booking AS (
+    INSERT INTO bookings (hold_id, event_id, user_id, total_cents)
+    SELECT id, event_id, user_id, total_cents FROM booked
+    RETURNING id
+), pay AS (
+    UPDATE payments p SET status = 'capture_pending', next_attempt_at = now(), updated_at = now()
+    FROM booked b WHERE p.hold_id = b.id
+    RETURNING p.id
+)
+SELECT id FROM booking;
+
+-- name: InsertBookingSeats :execrows
+INSERT INTO booking_seats (seat_id, booking_id)
+SELECT c.seat_id, @booking_id::uuid
+FROM seat_claims c
+WHERE c.hold_id = @hold_id AND c.live;
+
+-- name: MarkCancelPending :execrows
+UPDATE payments SET status = 'cancel_pending', next_attempt_at = now(), updated_at = now()
+WHERE hold_id = @hold_id AND status IN ('creating', 'requires_payment');
+```
+
+What the code does with the locked hold:
+
+| Hold status | Action |
+| --- | --- |
+| `paying` | Book it, even if `expires_at` has just passed. Nobody else can own the seats until the hold's status changes, and we hold its lock. |
+| `booked` | Duplicate event. Commit and do nothing. |
+| `expired`, `released` | The seats are gone. Make sure the payment is `cancel_pending`. No money has been taken. |
+| `active` | Impossible, because a payment only exists after checkout. Log an error. |
+
+### Why this is safe
+
+- The sweeper, a user cancelling, and a payment arriving all need the same hold row lock. One goes first, and the others then see the new status.
+- Duplicate webhooks lock the same row, and the second sees `booked`. If that check were removed, `bookings.hold_id UNIQUE` would still reject it.
+- If the process dies before the commit, nothing happened, and the webhook or the worker tries again. If it dies after, the row is `capture_pending` and the worker captures it.
+
+## Finishing payments
+
+`payments.status` is the work queue. The worker leases rows, calls Stripe with no transaction open, then records the result. If a worker dies, its lease runs out and another takes the row.
+
+```sql
+-- name: LeasePaymentWork :many
+UPDATE payments p
+SET attempts = p.attempts + 1, next_attempt_at = now() + interval '30 seconds', updated_at = now()
+WHERE p.id IN (
+    SELECT q.id FROM payments q
+    WHERE q.status IN ('creating', 'requires_payment', 'capture_pending', 'cancel_pending', 'refund_pending')
+      AND q.next_attempt_at <= now()
+    ORDER BY q.next_attempt_at
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING p.id, p.hold_id, p.provider_ref, p.amount_cents, p.status, p.attempts;
+
+-- name: MarkCaptured :one
+WITH paid AS (
+    UPDATE payments p SET status = 'captured', updated_at = now()
+    WHERE p.id = @id AND p.status = 'capture_pending'
+    RETURNING p.hold_id
+), confirmed AS (
+    UPDATE bookings b SET status = 'confirmed'
+    FROM paid WHERE b.hold_id = paid.hold_id AND b.status = 'pending_capture'
+    RETURNING b.id
+)
+SELECT count(*) FROM confirmed;
+
+-- name: MarkCanceled :execrows
+UPDATE payments SET status = 'canceled', updated_at = now()
+WHERE id = @id AND status = 'cancel_pending';
+```
+
+| Status | What the worker does |
+| --- | --- |
+| `creating` | Repeat the create call with the same Stripe idempotency key, then store the reference. |
+| `requires_payment` | Ask Stripe for the current state. If authorized, confirm the booking. This is what covers a dead webhook endpoint. |
+| `capture_pending` | Capture. On success, `MarkCaptured`. |
+| `cancel_pending` | Cancel the PaymentIntent. On success, `MarkCanceled`. |
+| `refund_pending` | Refund. Only reachable through the audit below. |
+
+If a capture is refused for good, for example because the authorization was voided, one transaction locks the hold, sets the payment to `failed` and the booking to `capture_failed`, deletes its `booking_seats`, clears `live` on its claims and sets the hold to `released`.
+
+## Webhook inbox
+
+The handler checks the signature, stores the event and returns 200. A worker does the rest.
+
+```sql
+-- name: InsertWebhookEvent :execrows
+INSERT INTO webhook_events (event_id, type, payload)
+VALUES (@event_id, @type, @payload)
+ON CONFLICT (event_id) DO NOTHING;
+
+-- name: LeaseWebhookEvents :many
+UPDATE webhook_events w
+SET attempts = w.attempts + 1, next_attempt_at = now() + interval '30 seconds'
+WHERE w.event_id IN (
+    SELECT q.event_id FROM webhook_events q
+    WHERE q.processed_at IS NULL AND q.next_attempt_at <= now()
+    ORDER BY q.next_attempt_at
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING w.event_id, w.type, w.payload, w.attempts;
+
+-- name: MarkWebhookProcessed :exec
+UPDATE webhook_events SET processed_at = now() WHERE event_id = @event_id;
+```
+
+## Seat map
+
+A hold that has expired but has not been swept already shows as available, because a request for that seat would succeed.
+
+```sql
+-- name: SeatStates :many
+SELECT s.id,
+       (CASE WHEN h.status = 'booked' THEN 'sold'
+             WHEN h.expires_at > now() THEN 'held'
+             ELSE 'available' END)::text AS state
+FROM seats s
+LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
+LEFT JOIN holds h ON h.id = c.hold_id
+WHERE s.event_id = @event_id
+ORDER BY s.id;
+```
+
+## Audit queries
+
+The load test and failure demo run these at the end. Each must return zero rows.
+
+```sql
+-- name: AuditSeatsSoldTwice :many
+SELECT bs.seat_id, count(*) AS times_sold
+FROM booking_seats bs JOIN bookings b ON b.id = bs.booking_id
+WHERE b.status IN ('pending_capture', 'confirmed')
+GROUP BY bs.seat_id HAVING count(*) > 1;
+
+-- name: AuditClaimDrift :many
+SELECT c.hold_id, c.seat_id, c.live, h.status
+FROM seat_claims c JOIN holds h ON h.id = c.hold_id
+WHERE c.live <> (h.status IN ('active', 'paying', 'booked'));
+
+-- name: AuditBookingMismatch :many
+SELECT b.id, b.hold_id
+FROM bookings b
+WHERE b.status IN ('pending_capture', 'confirmed')
+  AND (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)
+   <> (SELECT count(*) FROM seat_claims c WHERE c.hold_id = b.hold_id AND c.live);
+
+-- name: AuditCapturedWithoutBooking :many
+SELECT p.id, p.provider_ref
+FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id AND b.status = 'confirmed'
+WHERE p.status = 'captured' AND b.id IS NULL;
+```
+
+The first query can never return a row while the primary key on `booking_seats` exists, so on its own it proves little. The load test also counts successful bookings from the client side, per seat, and compares the two. See [TESTING.md](TESTING.md).
+
+## What was tested during planning
+
+The SQL was extracted from this page, turned into Go code with sqlc, and run with pgx 5.14.1 against Postgres 16.16 on a 4-core machine.
+
+| Test | Result |
+| --- | --- |
+| 300 users, 400 seats, 15 seconds, random overlapping requests of 1 to 6 seats, cancels, abandoned holds, checkouts timed to race the expiry, 3 copies of each payment event, 2 sweepers | 3,575 holds, 192 bookings. No seat sold twice by either count, no deadlocks, all audit queries empty. |
+| The same with the sweeper turned off | 3,145 holds, 238 bookings, same clean result. Expired seats were still resold, which confirms that a late sweep blocks nothing. |
+| 100 users asking for overlapping pairs of 3 seats, 50 rounds | Exactly one winner every round. |
+| 50 parallel requests with the same idempotency key | One hold, and all 50 got the same id. |
+| Seat map query | 0.7 ms for 500 seats, 11.6 ms for 20,000. |
+
+This was throwaway code to check the design. The real tests are in [TESTING.md](TESTING.md). Not tested yet: permanent capture failure, the payment worker's lease recovery, and other Postgres versions.
