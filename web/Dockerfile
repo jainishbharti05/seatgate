@@ -1,0 +1,11 @@
+FROM node:24-alpine AS build
+WORKDIR /src
+# Dependencies change rarely, so they get their own cached layer.
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+# deploy/compose.yaml mounts the nginx configuration.
+FROM nginx:1.30-alpine
+COPY --from=build /src/dist /usr/share/nginx/html

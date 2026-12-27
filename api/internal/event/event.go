@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
@@ -14,6 +16,19 @@ import (
 
 // ErrNotFound is returned when there is no event with the given id.
 var ErrNotFound = errors.New("event not found")
+
+// Event is the Event schema in docs/openapi.yaml.
+type Event struct {
+	ID              uuid.UUID `json:"id"`
+	Name            string    `json:"name"`
+	Venue           string    `json:"venue"`
+	StartsAt        time.Time `json:"starts_at"`
+	LobbyOpensAt    time.Time `json:"lobby_opens_at"`
+	SaleStartsAt    time.Time `json:"sale_starts_at"`
+	Currency        string    `json:"currency"`
+	AdmitPerMinute  int32     `json:"admit_per_minute"`
+	MaxSeatsPerHold int32     `json:"max_seats_per_hold"`
+}
 
 // SeatMap is the SeatMap schema in docs/openapi.yaml.
 type SeatMap struct {
@@ -45,6 +60,45 @@ type Service struct {
 
 func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{queries: store.New(pool)}
+}
+
+// List returns all events, soonest first.
+func (s *Service) List(ctx context.Context) ([]Event, error) {
+	rows, err := s.queries.ListEvents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	events := make([]Event, len(rows))
+	for i, row := range rows {
+		events[i] = fromRow(row)
+	}
+	return events, nil
+}
+
+// Get returns one event, or ErrNotFound.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (Event, error) {
+	row, err := s.queries.GetEvent(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Event{}, ErrNotFound
+	}
+	if err != nil {
+		return Event{}, fmt.Errorf("read event: %w", err)
+	}
+	return fromRow(row), nil
+}
+
+func fromRow(row store.Event) Event {
+	return Event{
+		ID:              row.ID,
+		Name:            row.Name,
+		Venue:           row.Venue,
+		StartsAt:        row.StartsAt.UTC(),
+		LobbyOpensAt:    row.LobbyOpensAt.UTC(),
+		SaleStartsAt:    row.SaleStartsAt.UTC(),
+		Currency:        row.Currency,
+		AdmitPerMinute:  row.AdmitPerMinute,
+		MaxSeatsPerHold: row.MaxSeatsPerHold,
+	}
 }
 
 // SeatMap returns every seat of an event, grouped by section and row.

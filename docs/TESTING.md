@@ -39,6 +39,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
 
+**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back.
+
 **Real Stripe:** a small set run by hand with `make test-stripe`, using sandbox keys from `.env`. It covers success, decline, 3D Secure and cancel. It is not in CI, so no key is stored on GitHub.
 
 ## Load test

@@ -1,6 +1,12 @@
 -- name: EventExists :one
 SELECT EXISTS (SELECT 1 FROM events WHERE id = @event_id);
 
+-- name: ListEvents :many
+SELECT * FROM events ORDER BY starts_at, id;
+
+-- name: GetEvent :one
+SELECT * FROM events WHERE id = @event_id;
+
 -- name: SeatMap :many
 -- Every seat of an event with its section and current state, in display order.
 -- An expired hold that has not been swept yet counts as available.

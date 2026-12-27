@@ -23,6 +23,13 @@ func TestRunExplainsItsCommands(t *testing.T) {
 	}
 }
 
+func TestAPINeedsASessionKey(t *testing.T) {
+	getenv := func(name string) string {
+		return map[string]string{"DATABASE_URL": "postgres://x"}[name]
+	}
+	require.ErrorContains(t, run(t.Context(), []string{"api"}, getenv, io.Discard), "SESSION_KEY is required")
+}
+
 func TestWorkerExpiresHoldsAndStopsWhenAsked(t *testing.T) {
 	pool := testdb.OwnPool(t)
 	var holdID uuid.UUID

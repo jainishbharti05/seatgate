@@ -22,6 +22,67 @@ func (q *Queries) EventExists(ctx context.Context, eventID uuid.UUID) (bool, err
 	return exists, err
 }
 
+const getEvent = `-- name: GetEvent :one
+SELECT id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, hold_seconds, payment_seconds, max_seats_per_hold, created_at FROM events WHERE id = $1
+`
+
+func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (Event, error) {
+	row := q.db.QueryRow(ctx, getEvent, eventID)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Venue,
+		&i.StartsAt,
+		&i.LobbyOpensAt,
+		&i.SaleStartsAt,
+		&i.Currency,
+		&i.AdmitPerMinute,
+		&i.HoldSeconds,
+		&i.PaymentSeconds,
+		&i.MaxSeatsPerHold,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listEvents = `-- name: ListEvents :many
+SELECT id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, hold_seconds, payment_seconds, max_seats_per_hold, created_at FROM events ORDER BY starts_at, id
+`
+
+func (q *Queries) ListEvents(ctx context.Context) ([]Event, error) {
+	rows, err := q.db.Query(ctx, listEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Venue,
+			&i.StartsAt,
+			&i.LobbyOpensAt,
+			&i.SaleStartsAt,
+			&i.Currency,
+			&i.AdmitPerMinute,
+			&i.HoldSeconds,
+			&i.PaymentSeconds,
+			&i.MaxSeatsPerHold,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const seatMap = `-- name: SeatMap :many
 SELECT sec.id AS section_id,
        sec.name AS section_name,

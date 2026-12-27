@@ -163,3 +163,30 @@ func insert[T any](t *testing.T, pool *pgxpool.Pool, sql string, args ...any) T 
 	require.NoError(t, pool.QueryRow(context.Background(), sql, args...).Scan(&id))
 	return id
 }
+
+func TestGetAndListEvents(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	events := event.NewService(pool)
+	none, err := events.List(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, none, "nil would become null in JSON")
+	require.Empty(t, none)
+
+	later, sooner := newEvent(t, pool), newEvent(t, pool)
+	_, err = pool.Exec(t.Context(), `UPDATE events SET starts_at = starts_at + interval '1 day' WHERE id = $1`, later)
+	require.NoError(t, err)
+
+	all, err := events.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	require.Equal(t, sooner, all[0].ID)
+	require.Equal(t, later, all[1].ID)
+
+	one, err := events.Get(t.Context(), later)
+	require.NoError(t, err)
+	require.Equal(t, all[1], one)
+	require.Equal(t, time.UTC, one.StartsAt.Location())
+
+	_, err = events.Get(t.Context(), uuid.New())
+	require.ErrorIs(t, err, event.ErrNotFound)
+}

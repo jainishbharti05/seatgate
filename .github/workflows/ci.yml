@@ -30,8 +30,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - run: make up seed
       - run: make check-seats
+      - run: make test-browser
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs
 

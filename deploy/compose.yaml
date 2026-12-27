@@ -46,11 +46,31 @@ services:
   api:
     <<: *seatgate
     command: ["api"]
-    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SESSION_KEY: ${SESSION_KEY:-local development only, not a secret}
+      # localhost has no HTTPS, and Safari then drops secure cookies.
+      INSECURE_COOKIES: "true"
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms
+
+  # The page people open: http://localhost:8080
+  web:
+    image: seatgate-web
+    build: ../web
+    ports: ["127.0.0.1:8080:80"]
+    volumes: ["./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 5s
       timeout: 2s
       start_period: 10s

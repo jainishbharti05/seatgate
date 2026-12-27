@@ -11,7 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/hold"
 )
 
 // apiError is an error with a public code and message.
@@ -19,30 +21,69 @@ type apiError struct {
 	status  int
 	code    string
 	message string
+	details map[string]any // optional
 }
 
 func (e *apiError) Error() string { return e.code }
 
+func newError(status int, code, message string) *apiError {
+	return &apiError{status: status, code: code, message: message}
+}
+
+func invalidRequest(message string) *apiError {
+	return newError(http.StatusBadRequest, "invalid_request", message)
+}
+
 var (
-	errNotFound         = &apiError{http.StatusNotFound, "not_found", "There is nothing here."}
-	errMethodNotAllowed = &apiError{http.StatusMethodNotAllowed, "method_not_allowed", "This method is not supported here."}
-	errUnavailable      = &apiError{http.StatusServiceUnavailable, "unavailable", "The service is busy. Please try again shortly."}
-	errInternal         = &apiError{http.StatusInternalServerError, "internal", "Something went wrong on our side."}
+	errNotFound         = newError(http.StatusNotFound, "not_found", "There is nothing here.")
+	errMethodNotAllowed = newError(http.StatusMethodNotAllowed, "method_not_allowed", "This method is not supported here.")
+	errCrossOrigin      = newError(http.StatusForbidden, "cross_origin", "Requests from other websites are not allowed.")
+	errUnauthenticated  = newError(http.StatusUnauthorized, "unauthenticated", "Sign in first.")
+	errUnavailable      = newError(http.StatusServiceUnavailable, "unavailable", "The service is busy. Please try again shortly.")
+	errInternal         = newError(http.StatusInternalServerError, "internal", "Something went wrong on our side.")
 )
+
+// publicErrors says which HTTP answer the known errors of other packages get.
+var publicErrors = []struct {
+	err    error
+	answer *apiError
+}{
+	{event.ErrNotFound, errNotFound},
+	{auth.ErrNoSession, errUnauthenticated},
+	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
+	{hold.ErrEventNotFound, errNotFound},
+	{hold.ErrNotFound, errNotFound},
+	{hold.ErrUnknownUser, errUnauthenticated},
+	{hold.ErrInvalidSeats, invalidRequest("Pick at least one seat, and each seat only once.")},
+	{hold.ErrTooManySeats, newError(http.StatusUnprocessableEntity, "too_many_seats", "That is more seats than one person can hold.")},
+	{hold.ErrUnknownSeat, newError(http.StatusUnprocessableEntity, "unknown_seat", "This event has no such seat.")},
+	{hold.ErrKeyReused, newError(http.StatusUnprocessableEntity, "idempotency_key_reused", "This idempotency key was used for a different request.")},
+	{hold.ErrSeatsUnavailable, newError(http.StatusConflict, "seats_unavailable", "One or more of these seats was just taken.")},
+	{hold.ErrHoldExists, newError(http.StatusConflict, "hold_exists", "You already hold seats for this event.")},
+	{hold.ErrAlreadyBooked, newError(http.StatusConflict, "already_booked", "These seats are already booked.")},
+}
 
 // toAPIError is the one place that decides which HTTP answer an error gets.
 func toAPIError(err error) *apiError {
 	var known *apiError
-	switch {
-	case errors.As(err, &known):
+	if errors.As(err, &known) {
 		return known
-	case errors.Is(err, event.ErrNotFound):
-		return errNotFound
-	case isUnavailable(err):
-		return errUnavailable
-	default:
-		return errInternal
 	}
+	for _, public := range publicErrors {
+		if !errors.Is(err, public.err) {
+			continue
+		}
+		answer := *public.answer
+		var exists *hold.ExistsError
+		if errors.As(err, &exists) {
+			answer.details = map[string]any{"hold_id": exists.HoldID}
+		}
+		return &answer
+	}
+	if isUnavailable(err) {
+		return errUnavailable
+	}
+	return errInternal
 }
 
 // isUnavailable reports whether Postgres was too slow, unreachable or shutting
@@ -67,25 +108,40 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	id := requestID(r.Context())
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		// The client went away, so nobody will read an answer.
-		s.logger.Debug("client disconnected", "request_id", id)
+		s.Logger.Debug("client disconnected", "request_id", id)
 		return
 	}
 	e := toAPIError(err)
 	if e.status >= http.StatusInternalServerError {
-		s.logger.Error("request failed", "request_id", id, "error", err)
+		s.Logger.Error("request failed", "request_id", id, "error", err)
 	}
 	if e.status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "2")
 	}
-	s.writeJSON(w, r, e.status, map[string]any{"error": map[string]string{
-		"code": e.code, "message": e.message, "request_id": id,
-	}})
+	body := map[string]any{"code": e.code, "message": e.message, "request_id": id}
+	if e.details != nil {
+		body["details"] = e.details
+	}
+	s.writeJSON(w, r, e.status, map[string]any{"error": body})
+}
+
+// readJSON reads the request body, which must be one JSON value and no more
+// than maxBodyBytes long.
+func readJSON(r *http.Request, into any) error {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return invalidRequest("The request body is too large or incomplete.")
+	}
+	if err := json.Unmarshal(body, into); err != nil {
+		return invalidRequest("The request body is not the expected JSON.")
+	}
+	return nil
 }
 
 func (s *server) writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		s.logger.Warn("write response", "request_id", requestID(r.Context()), "error", err)
+		s.Logger.Warn("write response", "request_id", requestID(r.Context()), "error", err)
 	}
 }
