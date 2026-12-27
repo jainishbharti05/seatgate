@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+	"uuid"
+)
+
+// maxServerErrors is the share of requests that may fail on our side.
+const maxServerErrors = 0.001
+
+// shopper is the one line that each k6 user writes when it leaves. It says
+// what the user was told, which doesn't depend on any database constraint.
+type shopper struct {
+	Shopper int       `json:"shopper"`
+	Outcome string    `json:"outcome"`
+	HoldID  uuid.UUID `json:"hold_id"`
+	SeatIDs []int64   `json:"seat_ids"`
+	Late    bool      `json:"late"` // an abandoned hold was still open 1 second after its end
+}
+
+const confirmed = "confirmed"
+
+func readShoppers(r io.Reader) ([]shopper, error) {
+	var shoppers []shopper
+	lines := bufio.NewScanner(r)
+	for lines.Scan() {
+		var s shopper
+		if err := json.Unmarshal(lines.Bytes(), &s); err != nil {
+			return nil, fmt.Errorf("line %d, %q: %w", len(shoppers)+1, lines.Text(), err)
+		}
+		shoppers = append(shoppers, s)
+	}
+	return shoppers, lines.Err()
+}
+
+// booking is a confirmed booking in Postgres.
+type booking struct {
+	HoldID      uuid.UUID
+	SeatIDs     []int64
+	TotalCents  int64
+	ProviderRef string
+}
+
+// run is everything that is known about a load test after it.
+type run struct {
+	users          int
+	shoppers       []shopper
+	serverErrors   float64 // from 0 to 1
+	seats          int
+	bookings       []booking
+	captured       map[string]int64 // cents by PaymentIntent, from fakepay
+	violations     int              // rows that the audit queries returned
+	unfinished     int              // holds and payments that never ended
+	slowestRelease time.Duration    // of an expired hold, by the sweeper
+}
+
+type result struct {
+	name     string
+	problems []string
+}
+
+const (
+	checkReports   = "Every shopper reported back, and seats were sold"
+	checkSoldTwice = "No two shoppers were told that they have the same seat"
+	checkBookings  = "What the shoppers were told equals the bookings in Postgres"
+	checkCaptures  = "The money at fakepay equals the bookings in Postgres"
+	checkAudits    = "The audit queries find nothing"
+	checkExpiry    = "Every abandoned hold was over within a second of its end"
+	checkFinished  = "Every hold and payment came to an end"
+	checkErrors    = "Fewer than 0.1% of requests failed on our side"
+)
+
+func check(r run) []result {
+	var reports, soldTwice, bookings, captures, audits, expiry, finished, serverErrors []string
+
+	if len(r.shoppers) != r.users {
+		reports = append(reports, fmt.Sprintf("%d of %d shoppers reported", len(r.shoppers), r.users))
+	}
+	told := map[uuid.UUID][]int64{}
+	owner := map[int64]int{}
+	for _, s := range r.shoppers {
+		if s.Late {
+			expiry = append(expiry, fmt.Sprintf("the hold of shopper %d", s.Shopper))
+		}
+		if s.Outcome != confirmed {
+			continue
+		}
+		told[s.HoldID] = s.SeatIDs
+		for _, seat := range s.SeatIDs {
+			if other, taken := owner[seat]; taken {
+				soldTwice = append(soldTwice, fmt.Sprintf("seat %d: shoppers %d and %d", seat, other, s.Shopper))
+			}
+			owner[seat] = s.Shopper
+		}
+	}
+	if len(owner) == 0 {
+		reports = append(reports, "nothing was sold")
+	}
+
+	booked := map[string]bool{}
+	for _, b := range r.bookings {
+		seats, ok := told[b.HoldID]
+		switch {
+		case !ok:
+			bookings = append(bookings, fmt.Sprintf("hold %s is booked, but no shopper was told", b.HoldID))
+		case !sameSeats(seats, b.SeatIDs):
+			bookings = append(bookings, fmt.Sprintf("hold %s has seats %v, but the shopper was told %v", b.HoldID, b.SeatIDs, seats))
+		}
+		delete(told, b.HoldID)
+
+		booked[b.ProviderRef] = true
+		if cents := r.captured[b.ProviderRef]; cents != b.TotalCents {
+			captures = append(captures, fmt.Sprintf("hold %s costs %d cents, and %d were taken", b.HoldID, b.TotalCents, cents))
+		}
+	}
+	for holdID := range told {
+		bookings = append(bookings, fmt.Sprintf("a shopper was told that hold %s is booked, and it isn't", holdID))
+	}
+	for ref, cents := range r.captured {
+		if !booked[ref] {
+			captures = append(captures, fmt.Sprintf("%s took %d cents without a booking", ref, cents))
+		}
+	}
+
+	if r.violations > 0 {
+		audits = append(audits, fmt.Sprintf("%d rows", r.violations))
+	}
+	if r.unfinished > 0 {
+		finished = append(finished, fmt.Sprintf("%d are still open after %s", r.unfinished, finishTimeout))
+	}
+	if r.serverErrors >= maxServerErrors {
+		serverErrors = append(serverErrors, fmt.Sprintf("%.2f%% failed", 100*r.serverErrors))
+	}
+	return []result{
+		{checkSoldTwice, soldTwice},
+		{checkBookings, bookings},
+		{checkCaptures, captures},
+		{checkAudits, audits},
+		{checkExpiry, expiry},
+		{checkFinished, finished},
+		{checkErrors, serverErrors},
+		{checkReports, reports},
+	}
+}
+
+func sameSeats(a, b []int64) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}

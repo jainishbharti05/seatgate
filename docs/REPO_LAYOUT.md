@@ -16,6 +16,7 @@ seatgate/
     cmd/
       seatgate/           main.go: "api", "worker" and "migrate" commands
       fakepay/            runs the Stripe-shaped test server
+      loadtest/           creates the event for a load test and checks the results
     internal/
       fakepay/            that server, which the Go tests also use directly
       idempotency/        runs a request once per key and replays its result
@@ -38,10 +39,11 @@ seatgate/
       migrations/         goose SQL files
       queries/            SQL that sqlc reads
   web/                    React, TypeScript, Vite
-  loadtest/               k6 scripts, check script, stream watcher
+  loadtest/               k6 scripts, run.sh, stream watcher
   deploy/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
     compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
+    compose.load.yaml     added by `make load-spike`: k6 and a separate database
     compose.observability.yaml
     nginx/
     terraform/

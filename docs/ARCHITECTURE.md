@@ -109,10 +109,10 @@ Protection is layered, cheapest first:
 | Pool, per process | Connections | Used by |
 | --- | --- | --- |
 | booking (api) | 20 | holds and checkout |
-| read (api) | 8 | events, seat map, bookings, admin, webhook inbox |
+| read (api) | 4 | events, seat map, bookings, admin, webhook inbox |
 | worker | 8 | sweeper, payments, webhooks |
 
-Two api instances and one worker use at most 64 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
+Two api instances and one worker use at most 56 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
 
 The booking request limit is 40 in progress with a short backlog, twice the pool size. It is a starting value to tune from the load test.
 

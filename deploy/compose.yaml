@@ -47,9 +47,12 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 
+  # Two, so that one can stop or crash during a sale. nginx finds both through
+  # Docker's DNS, which returns every address behind the name "api".
   api:
     <<: *seatgate
     command: ["api"]
+    deploy: {replicas: 2}
     environment:
       <<: *environment
       SESSION_KEY: ${SESSION_KEY:-local development only, not a secret}
@@ -69,7 +72,9 @@ services:
     image: seatgate-web
     build: ../web
     ports: ["127.0.0.1:8080:80"]
-    volumes: ["./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       api: {condition: service_healthy}
     healthcheck:

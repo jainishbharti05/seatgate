@@ -32,7 +32,7 @@ import (
 const (
 	// docs/ARCHITECTURE.md lists the pools.
 	bookingPoolSize = 20
-	readPoolSize    = 8
+	readPoolSize    = 4 // more made holds slower, see docs/LOAD_TESTS.md
 	workerPoolSize  = 8
 
 	shutdownTimeout = 10 * time.Second

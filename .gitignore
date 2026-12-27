@@ -52,5 +52,5 @@ npm-debug.log*
 *.tfvars
 
 # Local output
-loadtest/results/*.json
+loadtest/results/
 .DS_Store
