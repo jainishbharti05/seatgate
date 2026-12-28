@@ -42,4 +42,4 @@ The trouble is added in two steps, first slow payments and then a Redis restart 
 
 ## Result
 
-Measured on 2026-12-28, details in [LOAD_TESTS.md](../LOAD_TESTS.md#day-12-postgres-holds-or-redis-locks). Redis locks alone sold 191 of 500 seats twice when payments were slow, and 400 when Redis also restarted. With the constraint they sold none twice, but up to 224 people got no seats after their card was accepted. Postgres holds had neither problem. Redis refuses taken seats about 20 times faster. For holding a seat, no clear difference showed. We stay with Postgres.
+Measured on 2026-12-28, details in [LOAD_TESTS.md](../LOAD_TESTS.md#postgres-holds-or-redis-locks). Redis locks alone sold 188 of 500 seats twice when payments were slow, and 414 when Redis also restarted. With the constraint they sold none twice, but up to 232 people got no seats after their card was accepted. Postgres holds had neither problem. Redis refuses taken seats about 20 times faster. Holding a seat was 30 to 40% faster with Redis in this measurement, and about the same in an earlier one. We stay with Postgres.

@@ -2,9 +2,11 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. In load tests, 2,000 shoppers compete for 500 seats and no seat is sold twice.
 
-[![A sale while an api instance, the webhooks, the worker and Redis fail](docs/images/video.png)](docs/seatgate-demo.mp4)
+[![Ana holds two seats, and Ben, who had chosen the same two, is told at once](docs/images/video.png)](docs/seatgate-demo.mp4)
 
-**[Watch the video](docs/seatgate-demo.mp4), just under 3 minutes.** It has captions and no sound. It shows two people clicking the same seat, a payment, the waiting room, and a sale during which four parts of the system fail.
+**[Watch the video](docs/seatgate-demo.mp4), about 3 minutes.** It has captions and no sound. Two people want the same seats, one of them pays, gets tickets and is let in at the entrance, and the other cancels an order. Then four parts of the system fail during a sale.
+
+People can choose a show, find seats side by side, sign in with a code from an email, pay, get a QR code for each seat, and cancel. There is a waiting room for big sales, an admin page, a page that scans tickets at the entrance, and a light and a dark mode.
 
 ## What was measured
 
@@ -14,17 +16,21 @@ Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds a
 | --- | --- | --- |
 | Seats sold twice | **0** | **0** |
 | Seats sold | 500 | 500 |
-| Requests that failed on our side | 0 of 10,179 | 0 of 64,124 |
-| Hold seats, p50 / p95 | 4.9 / 71 ms | 4.3 / 11 ms |
-| Load the seat map, p50 / p95 | 10.8 / 124 ms | 4.3 / 16 ms |
-| Held seat shown to others, p95 | 300 ms | 239 ms |
-| Slowest expired hold ended after | 997 ms | 996 ms |
+| Requests that failed on our side | 0 of 10,263 | 0 of 63,758 |
+| Hold seats, p50 / p95 | 2.8 / 17 ms | 3.0 / 8.3 ms |
+| Load the seat map, p50 / p95 | 3.3 / 14 ms | 2.9 / 9.7 ms |
+| Held seat shown to others, p95 | 245 ms | 248 ms |
+| Slowest expired hold ended after | 996 ms | 989 ms |
 
-One run each on 2026-12-28, commit 4896f59. Latency differs a lot between runs without the waiting room: a second one gave 24 ms for the p95 of a hold, and one on GitHub 68 ms. A Linux machine with 4 CPUs and 16 GB ran everything, including k6, so the latencies are higher than they would be with k6 elsewhere. All shoppers share one address, so the rate limits per address are raised for these runs, and they sign in without a code. `make load-spike SHOPPERS=2000` and `make load-sale SHOPPERS=2000` repeat them, and [LOAD_TESTS.md](docs/LOAD_TESTS.md) has every other run.
+One run each on 2026-12-28, commit 64c36c8, with all features built. A Linux machine with 4 CPUs and 16 GB ran everything, including k6. **Without the waiting room, the latency depends a lot on the machine:** two runs on GitHub, also with 4 CPUs, gave 84 and 160 ms for the p95 of a hold and 517 and 720 ms for the seat map. With the waiting room, a run there gave 11 ms for a hold and 17 ms for the seat map. The features added since the first version didn't make it slower: old and new code, run in turns on one machine, gave nearly the same numbers.
+
+All shoppers share one address, so the rate limits per address are raised for these runs, and they sign in without a code. They start on the page of the event, so the list of shows is not part of it. `make load-spike SHOPPERS=2000` and `make load-sale SHOPPERS=2000` repeat them, and [LOAD_TESTS.md](docs/LOAD_TESTS.md) has every other run.
 
 The load test doesn't ask the database whether it worked. Each shopper writes down what the site told them, and a separate program compares those notes with Postgres and with the money at the payment provider.
 
-**Parts failing during a sale.** `make demo-failure` kills an api instance, blocks all payment webhooks for a minute, kills the worker and kills Redis. All 500 seats were sold, none twice, and each part worked again within 2 seconds of its repair. [Details](docs/LOAD_TESTS.md#day-13-parts-fail-during-a-sale)
+**People cancel, and others buy their seats.** With 4 in 10 buyers canceling a few seconds after they paid, 2,000 shoppers canceled 207 bookings, and 195 of those seats were sold again. No seat had two owners at once, and each refund was paid once. [Details](docs/LOAD_TESTS.md#canceling-seats-that-are-sold-a-second-time)
+
+**Parts failing during a sale.** `make demo-failure` kills an api instance, blocks all payment webhooks for a minute, kills the worker and kills Redis. All 500 seats were sold, none twice, and each part worked again at most 1.1 seconds after its repair. [Details](docs/LOAD_TESTS.md#parts-fail-during-a-sale)
 
 **Why Postgres owns the seats, and not a lock in Redis.** The same crowd against three designs:
 
@@ -32,9 +38,9 @@ The load test doesn't ask the database whether it worked. Each shopper writes do
 | --- | --- | --- | --- |
 | Postgres holds (this project) | 0 | 0 | 0 |
 | Redis locks, checked by Postgres at the end | 0 | 0 | 0 |
-| Redis locks only | 0 | **191** | **400** |
+| Redis locks only | 0 | **188** | **414** |
 
-The middle design is safe but finds out late: up to 224 people had their card accepted and then got no seats. Their money was never taken. Redis does refuse taken seats about 20 times faster, which this system doesn't need yet. [Details](docs/LOAD_TESTS.md#day-12-postgres-holds-or-redis-locks)
+The middle design is safe but finds out late: up to 232 people had their card accepted and then got no seats. Their money was never taken. Redis does refuse taken seats about 20 times faster, which this system doesn't need yet. [Details](docs/LOAD_TESTS.md#postgres-holds-or-redis-locks)
 
 ## How it works
 
@@ -135,7 +141,7 @@ These need Docker, and anything else the last column names.
 | `make test-cancel` | Someone cancels while a gate scans the tickets: they get in or get the money back, never both | Go |
 | `make test-gate` | 50 scans of one ticket at the same moment let in one person. The same test must catch a version that is broken on purpose. | Go |
 | `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
-| `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | Node, and `make up` first |
+| `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | 5 minutes, Node, and `make up` first |
 | `make up OBSERVE=1 check-alert` | An alert fires when the worker stops while people wait | 2 to 5 minutes |
 | `make test-stripe` | `fakepay` gives the same answers as the Stripe sandbox | Go and the keys in `.env` |
 | `make test-terraform` | The AWS setup is valid. It needs no AWS account. | 1 minute |
@@ -149,6 +155,7 @@ The load tests use a database of their own, and `make up` brings yours back. The
 - **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
 - **The gate needs the network, and the admin's password.** Someone who scans can also create events, because there is only one admin account. Without a connection nobody can be checked, see [ADR 0018](docs/adr/0018-one-scan-per-ticket.md).
 - **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
+- **Four things were never tried for real:** the gate with a real camera (the tests play a film of a ticket), the import from the real TMDB, and in the Stripe sandbox, a refund after canceling and the card form in dark mode.
 - **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.
 
 ## Work on it
