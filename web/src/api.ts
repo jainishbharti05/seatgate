@@ -10,12 +10,16 @@ export type Title = {
   category: Category;
   /** A drawing in artwork.tsx. Empty means the one of the category. */
   artwork: string;
+  /** Empty when there is only the drawing. */
+  poster_url: string;
+  /** Null when it isn't from TMDB. */
+  tmdb_id: number | null;
   description: string;
   languages: string[];
   /** Null when not known. */
   duration_minutes: number | null;
-  /** 0 means everyone. */
-  min_age: number;
+  /** 0 means everyone, null not known. */
+  min_age: number | null;
 };
 
 /** Roughly how much is sold, and up to 10 seconds old. */
@@ -53,6 +57,8 @@ export type Event = {
   name: string;
   category: Category;
   artwork: string;
+  poster_url: string;
+  tmdb_id: number | null;
   venue: string;
   city: string;
   /** Of the venue. */

@@ -23,6 +23,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 	require.Equal(t, config.Config{
 		DatabaseURL: "postgres://x", HTTPAddr: ":8080", LogLevel: slog.LevelInfo, SecureCookies: true,
 		IPLimitPerMinute: 1200, SignInLimitPerMinute: 60, TraceRatio: 1,
+		TMDBAPIBase: "https://api.themoviedb.org",
 	}, cfg)
 }
 
@@ -35,7 +36,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
 		"METRICS_ADDR": ":9464", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318", "TRACE_RATIO": "0.05",
-		"SHUTDOWN_DELAY": "15s",
+		"SHUTDOWN_DELAY": "15s", "TMDB_READ_TOKEN": "eyJ-for-tests", "TMDB_API_BASE": "http://localhost:8091",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -47,6 +48,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		AdminUsername: "boss", AdminPasswordHash: []byte(bcryptHash),
 		MetricsAddr: ":9464", TracesEndpoint: "http://localhost:4318", TraceRatio: 0.05,
 		ShutdownDelay: 15 * time.Second,
+		TMDBReadToken: "eyJ-for-tests", TMDBAPIBase: "http://localhost:8091",
 	}, cfg)
 }
 
@@ -55,7 +57,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
 		"ADMIN_PASSWORD_HASH": "my password", "OTEL_EXPORTER_OTLP_ENDPOINT": "localhost:4318", "TRACE_RATIO": "5",
-		"SHUTDOWN_DELAY": "15",
+		"SHUTDOWN_DELAY": "15", "TMDB_READ_TOKEN": "0123456789",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
@@ -69,7 +71,9 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "TRACE_RATIO")
 	require.ErrorContains(t, err, "SHUTDOWN_DELAY")
 	require.ErrorContains(t, err, "ADMIN_PASSWORD_HASH")
+	require.ErrorContains(t, err, "TMDB_READ_TOKEN")
 	require.NotContains(t, err.Error(), "my password")
+	require.NotContains(t, err.Error(), "0123456789")
 }
 
 func TestLiveStripeKeysAreRefusedAndNotRepeated(t *testing.T) {

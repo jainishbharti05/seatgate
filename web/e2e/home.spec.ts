@@ -12,7 +12,7 @@ const time = (at: string, extra: Extra = {}): ListedShowtime => ({
   from_cents: 2000, availability: "available", venue: "Main Hall", city: "Mumbai", time_zone: "Asia/Kolkata", ...extra,
 });
 const title = (name: string, category: ListedTitle["category"], languages: string[], ...showtimes: ListedShowtime[]): ListedTitle => ({
-  id: crypto.randomUUID(), name, category, artwork: "", description: "", languages, duration_minutes: 90, min_age: 0, showtimes,
+  id: crypto.randomUUID(), name, category, artwork: "", poster_url: "", tmdb_id: null, description: "", languages, duration_minutes: 90, min_age: 0, showtimes,
 });
 
 const TITLES = [
@@ -23,9 +23,9 @@ const TITLES = [
   title("Far Away", "concert", ["Kannada"], time("05T20:00", { city: "Bengaluru" })),
 ];
 
-async function open(page: Page, address = "/") {
+async function open(page: Page, address = "/", titles = TITLES) {
   await page.clock.setFixedTime(NOW);
-  await page.route("**/api/titles", (route) => route.fulfill({ json: { titles: TITLES }, headers: { Date: NOW.toUTCString() } }));
+  await page.route("**/api/titles", (route) => route.fulfill({ json: { titles }, headers: { Date: NOW.toUTCString() } }));
   await page.goto(address);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
@@ -96,6 +96,34 @@ test.describe("from another time zone", () => {
     await expect(stub(page, "Late Jokes")).toContainText("9:00 PM");
     await expect(page.getByRole("status")).toContainText("Times are local to the venue.");
   });
+});
+
+test("the soonest show in this city comes first, whatever plays elsewhere", async ({ page }) => {
+  const elsewhere = title("Late Here", "movie", [], time("04T14:00", { city: "Delhi" }), time("08T18:00"));
+  await open(page, "/", [elsewhere, ...TITLES]);
+  await expect(shows(page)).toHaveText(["Early Film", "Late Jokes", "Full House", "Late Here"]);
+});
+
+test("a film from TMDB shows its poster and the credit that TMDB asks for", async ({ page }) => {
+  const fromTmdb = (name: string, file: string) => ({
+    ...title(name, "movie", [], time("05T18:00")), tmdb_id: 7, poster_url: `/api/titles/${file}/poster`,
+  });
+  await page.route("**/api/titles/good/poster", (route) => route.fulfill({
+    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="342" height="513"/>',
+  }));
+  await page.route("**/api/titles/lost/poster", (route) => route.fulfill({ status: 404, json: {} }));
+  await open(page, "/", [fromTmdb("With Poster", "good"), fromTmdb("Poster Is Gone", "lost"), ...TITLES]);
+
+  await expect(stub(page, "With Poster").locator("img")).toBeVisible();
+  await stub(page, "Poster Is Gone").scrollIntoViewIfNeeded();
+  await expect(stub(page, "Poster Is Gone").locator("img")).toHaveCount(0);
+  await expect(stub(page, "Poster Is Gone").locator("svg")).toBeVisible();
+  const credit = page.getByText("This product uses the TMDB API but is not endorsed or certified by TMDB.");
+  await expect(credit).toBeVisible();
+  await expect(page.getByRole("link", { name: "The Movie Database (TMDB)" })).toHaveAttribute("href", "https://www.themoviedb.org");
+  await press(page, "Comedy");
+  await expect(shows(page)).toHaveCount(1);
+  await expect(credit).toHaveCount(0);
 });
 
 test("a list that can't be loaded says so", async ({ page }) => {

@@ -155,6 +155,12 @@ h1 {
 }
 .artwork { display: block; height: 76px; }
 .artwork .cut { fill: var(--p); }
+/* Always whole and in its own colours, because it is someone else's work. */
+.film-poster { display: block; width: 86px; height: auto; border-radius: var(--corner); background: color-mix(in srgb, var(--ink) 12%, var(--p)); }
+.tmdb { display: flex; align-items: center; gap: 16px; margin-top: 44px; }
+.tmdb a { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.tmdb svg { display: block; height: 34px; }
+.tmdb p { max-width: 24rem; font-size: 0.95rem; }
 
 /* The home page */
 
@@ -201,6 +207,15 @@ h1 {
 .poster .artwork { height: 126px; margin-bottom: 30px; }
 .poster h1 { margin-bottom: 16px; }
 .poster p { max-width: 38rem; font-size: 1.15rem; }
+/* A film poster stands beside the text. A drawing is on top of it. */
+.poster .ticket-main:has(.film-poster), .pass .ticket-main:has(.film-poster) {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-content: start;
+  column-gap: 34px;
+}
+.poster .film-poster, .pass .film-poster { grid-row: 1 / span 9; width: 100%; }
+.poster .film-poster ~ *, .pass .film-poster ~ * { grid-column: 2; }
 .facts { display: grid; align-content: space-between; gap: 14px; }
 .facts dd { font-size: 1.15rem; font-weight: 700; line-height: 1.25; }
 
@@ -368,6 +383,7 @@ h1 {
 .pass .ticket-main, .pass .ticket-end { padding: 34px; }
 .pass .ticket-end { display: grid; align-content: end; gap: 4px; }
 .pass .artwork { height: 92px; margin-bottom: 24px; }
+.pass .ticket-main:has(.film-poster) { grid-template-columns: 150px minmax(0, 1fr); }
 .pass h2 { margin-bottom: 10px; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1; letter-spacing: -0.03em; text-wrap: balance; }
 .pass .seat-list { margin: 20px 0 0; }
 .torn .ticket-end { animation: tear 0.8s 0.35s var(--settle) both; }
@@ -426,12 +442,16 @@ h1 {
   .stub .ticket-main { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .stub .ticket-main, .stub .ticket-end { padding: 16px 14px; }
   .stub .artwork { height: 48px; justify-self: start; }
+  .stub .film-poster { width: 64px; }
   .stub .big { font-size: 1.25rem; }
 
   /* Big tickets are torn off at the bottom. */
   .poster, .pass { grid-template-columns: minmax(0, 1fr); }
   .poster .ticket-main, .poster .ticket-end, .pass .ticket-main, .pass .ticket-end { padding: 24px 20px; }
   .poster .artwork, .pass .artwork { height: 84px; margin-bottom: 20px; }
+  .poster .ticket-main:has(.film-poster), .pass .ticket-main:has(.film-poster) { grid-template-columns: minmax(0, 1fr); }
+  .poster .film-poster, .pass .film-poster { grid-row: auto; width: 132px; margin-bottom: 20px; }
+  .poster .film-poster ~ *, .pass .film-poster ~ * { grid-column: auto; }
   .poster .ticket-main, .pass .ticket-main {
     mask:
       radial-gradient(circle var(--notch) at 0 100%, #0000 98%, #000) left / 51% 100% no-repeat,

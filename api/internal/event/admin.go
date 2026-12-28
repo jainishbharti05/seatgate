@@ -193,7 +193,7 @@ func (s *Service) Create(ctx context.Context, n New) (e Event, created bool, err
 		q := s.queries.WithTx(tx)
 		titleID, err := q.TitleByName(ctx, store.TitleByNameParams{
 			Name: n.Name, Category: n.Category, Description: n.Description,
-			Languages: n.Languages, DurationMinutes: n.DurationMinutes, MinAge: n.MinAge,
+			Languages: n.Languages, DurationMinutes: n.DurationMinutes, MinAge: &n.MinAge,
 		})
 		if err != nil {
 			return err

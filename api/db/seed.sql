@@ -1,12 +1,13 @@
 -- Sample data for local development: `make seed`. Everything in it is invented.
 -- Running it twice on one day changes nothing. On a later day it adds the
--- showtimes for the days that have come into reach since then.
+-- showtimes for the days that have come into reach since then. An imported film
+-- can have the name of a sample, so every step leaves those with a tmdb_id alone.
 
 -- A demo event with 500 seats. Its id is fixed so that its URL stays the same.
 WITH title AS (
     INSERT INTO titles (name, category, artwork, description, languages, duration_minutes)
     VALUES ('SeatGate Demo Night', 'concert', 'seat', 'Five hundred seats and nobody on stage. Made for trying out the seat map.', '{English}', 120)
-    ON CONFLICT (category, lower(name)) DO UPDATE SET artwork = excluded.artwork
+    ON CONFLICT (category, lower(name)) WHERE tmdb_id IS NULL DO UPDATE SET artwork = excluded.artwork
     RETURNING id
 ), venue AS (
     INSERT INTO venues (name, city, address)
@@ -51,7 +52,7 @@ INSERT INTO titles (name, category, artwork, languages, duration_minutes, min_ag
     ('City Hoops: East v West', 'sport', 'basketball', '{English}', 135, 0, 'The last game before the finals. The winner plays at home.'),
     ('The Glass Garden', 'theatre', 'greenhouse', '{English}', 110, 0, 'A greenhouse, a hundred years, and everyone who ever hid in it.'),
     ('Night Swim', 'concert', 'pool', '{English,Hindi}', 105, 0, 'A quiet band beside a lit pool. You may bring a towel.')
-ON CONFLICT (category, lower(name)) DO UPDATE SET artwork = excluded.artwork;
+ON CONFLICT (category, lower(name)) WHERE tmdb_id IS NULL DO UPDATE SET artwork = excluded.artwork;
 
 INSERT INTO venues (name, city, address) VALUES
     ('Regent Cinema',     'Mumbai',    '14 Station Road'),
@@ -97,7 +98,7 @@ WITH plan (title, venue, city, price_cents, seat_rows, seats_per_row, days, time
            now() - interval '10 minutes' AS lobby_opens_at, now() AS sale_starts_at,
            p.price_cents, p.seat_rows, p.seats_per_row
     FROM plan p
-    JOIN titles t ON t.name = p.title
+    JOIN titles t ON t.name = p.title AND t.tmdb_id IS NULL
     JOIN venues v ON v.name = p.venue AND v.city = p.city
     CROSS JOIN LATERAL unnest(p.times) AS clock
     -- From tomorrow on, so that nothing starts in the past.
@@ -117,7 +118,7 @@ WITH plan (title, venue, city, price_cents, seat_rows, seats_per_row, days, time
         ('The Glass Garden', 'Old Mill Theatre', 'Mumbai',    3400, 10, 38, time '19:00'),
         ('Night Swim',       'Lakeside Pavilion', 'Bengaluru', 3600, 14, 45, time '20:30')
     ) AS s (title, venue, city, price_cents, sale_in, plays_in, clock)
-    JOIN titles t ON t.name = s.title
+    JOIN titles t ON t.name = s.title AND t.tmdb_id IS NULL
     JOIN venues v ON v.name = s.venue AND v.city = s.city
     CROSS JOIN (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today) d
     WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.title_id = t.id AND e.starts_at > now())
@@ -171,7 +172,7 @@ WITH plan (title, venue, percents) AS (
     JOIN titles t ON t.id = e.title_id
     JOIN venues v ON v.id = e.venue_id
     JOIN plan p ON p.title = t.name AND p.venue = v.name
-    WHERE e.starts_at > now()
+    WHERE e.starts_at > now() AND t.tmdb_id IS NULL
 ), pairs AS (
     -- Neighbours go together: seats 1 and 2, 3 and 4, and so on. The order looks
     -- random and is the same every time.

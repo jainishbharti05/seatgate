@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, serverNow, type Category, type ListedTitle } from "./api";
 import { Artwork } from "./artwork";
 import { Bar } from "./Bar";
+import { TmdbCredit } from "./TmdbCredit";
 import { availabilityLabel, categoryName, clock, count, day, dayKey, dayName, isOtherTime, price } from "./format";
 import {
   busiestCity, citiesOf, daysOf, find, languagesOf, MAX_PRICES, NO_FILTERS, readFilters, rememberCity, rememberedCity,
@@ -148,6 +149,7 @@ function Listing({ titles, city, filters, change }: {
       <ul className="stubs">
         {found.map((f) => <Stub key={f.title.id} found={f} soon={filters.soon} now={now} />)}
       </ul>
+      {found.some((f) => f.title.tmdb_id !== null) && <TmdbCredit />}
     </>
   );
 }

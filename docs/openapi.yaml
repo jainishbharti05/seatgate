@@ -102,6 +102,23 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/TitleWithVenues"}}}
         "404": {$ref: "#/components/responses/NotFound"}
         "429": {$ref: "#/components/responses/TooMany"}
+  /api/titles/{title_id}/poster:
+    parameters: [{$ref: "#/components/parameters/TitleId"}]
+    get:
+      tags: [titles]
+      operationId: getPoster
+      summary: Get the poster of an imported film
+      description: Use the address in `poster_url`. It changes with the picture, so browsers keep the answer for a week.
+      security: []
+      responses:
+        "200":
+          description: The picture as TMDB delivered it
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/events:
     get:
       tags: [events]
@@ -554,16 +571,20 @@ components:
     Category: {type: string, enum: [movie, concert, comedy, theatre, sport]}
     Title:
       type: object
-      required: [id, name, category, artwork, description, languages, duration_minutes, min_age]
+      required: [id, name, category, artwork, poster_url, tmdb_id, description, languages, duration_minutes, min_age]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         category: {$ref: "#/components/schemas/Category"}
         artwork: {$ref: "#/components/schemas/Artwork"}
+        poster_url: {$ref: "#/components/schemas/PosterUrl"}
+        tmdb_id: {$ref: "#/components/schemas/TmdbId"}
         description: {type: string, description: Can be empty}
         languages: {type: array, items: {type: string}, description: Empty when not known}
         duration_minutes: {type: [integer, "null"], minimum: 1, description: Null when not known}
-        min_age: {type: integer, minimum: 0, description: 0 means everyone}
+        min_age: {type: [integer, "null"], minimum: 0, description: 0 means everyone. Null when not known.}
+    PosterUrl: {type: string, description: "The path of the poster. Empty when there is none, and then `artwork` applies."}
+    TmdbId: {type: [integer, "null"], description: The film's number at TMDB. Pages that show such a film have to credit TMDB. Null when it isn't from there.}
     Artwork: {type: string, description: The name of a drawing in the web app. Empty means the drawing of the category.}
     TimeZone: {type: string, description: "The time zone of the venue, such as Asia/Kolkata"}
     Showtime:
@@ -623,13 +644,15 @@ components:
     Event:
       type: object
       description: One showtime of a title at a venue, with its own seats and waiting room
-      required: [id, title_id, name, category, artwork, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      required: [id, title_id, name, category, artwork, poster_url, tmdb_id, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
       properties:
         id: {type: string, format: uuid}
         title_id: {type: string, format: uuid}
         name: {type: string, description: The name of the title}
         category: {$ref: "#/components/schemas/Category"}
         artwork: {$ref: "#/components/schemas/Artwork"}
+        poster_url: {$ref: "#/components/schemas/PosterUrl"}
+        tmdb_id: {$ref: "#/components/schemas/TmdbId"}
         venue: {type: string}
         city: {type: string}
         time_zone: {$ref: "#/components/schemas/TimeZone"}

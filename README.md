@@ -100,6 +100,18 @@ make up seed
 
 `make up` switches back. Each keeps its own data.
 
+### Show real movies
+
+`make import-movies` copies up to 12 films that are in Indian cinemas now from [TMDB](https://www.themoviedb.org), with their posters. Cinemas, times and prices stay invented. Without a token the sample films are all there is, and nothing else changes.
+
+1. Create a free TMDB account and ask for an API key under [Settings, API](https://www.themoviedb.org/settings/api). It is free for non-commercial use.
+2. Put the **API Read Access Token** into `.env` as `TMDB_READ_TOKEN`. It is the long one that starts with `eyJ`, not the shorter API Key. If there is no `.env` yet, copy `.env.example`.
+3. Run `make up import-movies`. Run `make import-movies` again on another day for new films and the showtimes of the days that follow.
+
+The films and posters are only in your own database, never in this repository. The worker deletes them when they have not been refreshed for 170 days, because TMDB allows six months.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 ## Check the claims
 
 These need Docker, and anything else the last column names.

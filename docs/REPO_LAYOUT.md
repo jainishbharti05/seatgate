@@ -14,7 +14,7 @@ seatgate/
     Dockerfile
     sqlc.yaml
     cmd/
-      seatgate/           main.go: "api", "worker" and "migrate" commands
+      seatgate/           main.go: "api", "worker", "migrate" and "import-movies" commands
       fakepay/            runs the Stripe-shaped test server
       loadtest/           creates the event for a load test, keeps the live seat maps open, records the failure demo and checks the results
       lockbench/          steps of `make load-compare`, build tag "lockbench"
@@ -26,6 +26,7 @@ seatgate/
       httpapi/            chi router, handlers, middleware, error format
       auth/               session cookies of shoppers and the admin
       title/              films, concerts and other titles, with their venues and showtimes
+      movies/             copies films from TMDB and invents showtimes for them
       event/              events (one showtime each), sections, seats, admission rate, sales numbers
       hold/               create, release and expire holds
       booking/            reads what someone has bought
@@ -92,6 +93,9 @@ STRIPE_API_BASE=
 
 # Public by design, used in the browser
 VITE_STRIPE_PUBLISHABLE_KEY=pk_test_replace_me
+
+# The free token for `make import-movies`
+TMDB_READ_TOKEN=
 
 OTEL_EXPORTER_OTLP_ENDPOINT=
 TRACE_RATIO=

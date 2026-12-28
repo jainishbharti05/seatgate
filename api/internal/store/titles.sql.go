@@ -12,8 +12,53 @@ import (
 	"uuid"
 )
 
+const deletePoster = `-- name: DeletePoster :exec
+DELETE FROM posters WHERE title_id = $1
+`
+
+func (q *Queries) DeletePoster(ctx context.Context, titleID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePoster, titleID)
+	return err
+}
+
+const forgetOldFilms = `-- name: ForgetOldFilms :execrows
+WITH old_posters AS (
+    DELETE FROM posters p USING titles t
+    WHERE t.id = p.title_id AND t.tmdb_fetched_at < now() - interval '170 days'
+)
+UPDATE titles
+SET tmdb_fetched_at = NULL, description = '', languages = '{}', duration_minutes = NULL, min_age = NULL, poster_key = ''
+WHERE tmdb_fetched_at < now() - interval '170 days'
+`
+
+// Ten days before the six months that TMDB allows. The name and the id stay,
+// because bookings refer to them.
+func (q *Queries) ForgetOldFilms(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetOldFilms)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getPoster = `-- name: GetPoster :one
+SELECT media_type, image FROM posters WHERE title_id = $1
+`
+
+type GetPosterRow struct {
+	MediaType string
+	Image     []byte
+}
+
+func (q *Queries) GetPoster(ctx context.Context, titleID uuid.UUID) (GetPosterRow, error) {
+	row := q.db.QueryRow(ctx, getPoster, titleID)
+	var i GetPosterRow
+	err := row.Scan(&i.MediaType, &i.Image)
+	return i, err
+}
+
 const getTitle = `-- name: GetTitle :one
-SELECT id, name, category, description, languages, duration_minutes, min_age, created_at, artwork FROM titles WHERE id = $1
+SELECT id, name, category, description, languages, duration_minutes, min_age, created_at, artwork, tmdb_id, tmdb_fetched_at, poster_key FROM titles WHERE id = $1
 `
 
 func (q *Queries) GetTitle(ctx context.Context, titleID uuid.UUID) (Title, error) {
@@ -29,12 +74,15 @@ func (q *Queries) GetTitle(ctx context.Context, titleID uuid.UUID) (Title, error
 		&i.MinAge,
 		&i.CreatedAt,
 		&i.Artwork,
+		&i.TmdbID,
+		&i.TmdbFetchedAt,
+		&i.PosterKey,
 	)
 	return i, err
 }
 
 const listShowtimes = `-- name: ListShowtimes :many
-SELECT t.id, t.name, t.category, t.description, t.languages, t.duration_minutes, t.min_age, t.created_at, t.artwork, e.id AS event_id, e.starts_at, e.sale_starts_at,
+SELECT t.id, t.name, t.category, t.description, t.languages, t.duration_minutes, t.min_age, t.created_at, t.artwork, t.tmdb_id, t.tmdb_fetched_at, t.poster_key, e.id AS event_id, e.starts_at, e.sale_starts_at,
        v.name AS venue, v.city, v.time_zone,
        p.from_cents::bigint AS from_cents, n.seats, n.sold
 FROM events e
@@ -87,6 +135,9 @@ func (q *Queries) ListShowtimes(ctx context.Context) ([]ListShowtimesRow, error)
 			&i.Title.MinAge,
 			&i.Title.CreatedAt,
 			&i.Title.Artwork,
+			&i.Title.TmdbID,
+			&i.Title.TmdbFetchedAt,
+			&i.Title.PosterKey,
 			&i.EventID,
 			&i.StartsAt,
 			&i.SaleStartsAt,
@@ -107,28 +158,109 @@ func (q *Queries) ListShowtimes(ctx context.Context) ([]ListShowtimesRow, error)
 	return items, nil
 }
 
-const titleByName = `-- name: TitleByName :one
-INSERT INTO titles (name, category, description, languages, duration_minutes, min_age)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (category, lower(name)) DO UPDATE SET name = titles.name
+const saveFilm = `-- name: SaveFilm :one
+INSERT INTO titles (tmdb_id, tmdb_fetched_at, category, name, description, languages, duration_minutes, min_age, poster_key)
+VALUES ($1::integer, now(), 'movie', $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tmdb_id) DO UPDATE
+SET tmdb_fetched_at = excluded.tmdb_fetched_at, name = excluded.name, description = excluded.description,
+    languages = excluded.languages, duration_minutes = excluded.duration_minutes, min_age = excluded.min_age,
+    poster_key = excluded.poster_key
 RETURNING id
 `
 
-type TitleByNameParams struct {
+type SaveFilmParams struct {
+	TmdbID          int32
 	Name            string
-	Category        string
 	Description     string
 	Languages       []string
 	DurationMinutes *int32
-	MinAge          int32
+	MinAge          *int32
+	PosterKey       string
 }
 
-// Returns the title with this name, and adds it first if there is none. The
-// update changes nothing. Without it, an existing row would not be returned.
+// Adds a film from TMDB or brings it up to date. Until the transaction ends,
+// another import of the same film waits here.
+func (q *Queries) SaveFilm(ctx context.Context, arg SaveFilmParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, saveFilm,
+		arg.TmdbID,
+		arg.Name,
+		arg.Description,
+		arg.Languages,
+		arg.DurationMinutes,
+		arg.MinAge,
+		arg.PosterKey,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const savePoster = `-- name: SavePoster :exec
+INSERT INTO posters (title_id, media_type, image) VALUES ($1, $2, $3)
+ON CONFLICT (title_id) DO UPDATE SET media_type = excluded.media_type, image = excluded.image
+`
+
+type SavePosterParams struct {
+	TitleID   uuid.UUID
+	MediaType string
+	Image     []byte
+}
+
+func (q *Queries) SavePoster(ctx context.Context, arg SavePosterParams) error {
+	_, err := q.db.Exec(ctx, savePoster, arg.TitleID, arg.MediaType, arg.Image)
+	return err
+}
+
+const showtimeExists = `-- name: ShowtimeExists :one
+SELECT EXISTS (SELECT 1 FROM events WHERE title_id = $1 AND venue_id = $2 AND starts_at = $3)
+`
+
+type ShowtimeExistsParams struct {
+	TitleID  uuid.UUID
+	VenueID  uuid.UUID
+	StartsAt time.Time
+}
+
+func (q *Queries) ShowtimeExists(ctx context.Context, arg ShowtimeExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, showtimeExists, arg.TitleID, arg.VenueID, arg.StartsAt)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const titleByName = `-- name: TitleByName :one
+WITH found AS (
+    SELECT t.id FROM titles t
+    WHERE t.category = $1 AND lower(t.name) = lower($2)
+    ORDER BY t.tmdb_id DESC NULLS FIRST
+    LIMIT 1
+), added AS (
+    INSERT INTO titles (name, category, description, languages, duration_minutes, min_age)
+    SELECT $2, $1, $3, $4, $5, $6
+    WHERE NOT EXISTS (SELECT 1 FROM found)
+    ON CONFLICT (category, lower(name)) WHERE tmdb_id IS NULL DO UPDATE SET name = titles.name
+    RETURNING id
+)
+SELECT f.id FROM found f UNION ALL SELECT a.id FROM added a
+`
+
+type TitleByNameParams struct {
+	Category        string
+	Name            string
+	Description     string
+	Languages       []string
+	DurationMinutes *int32
+	MinAge          *int32
+}
+
+// Returns the title with this name, and adds it first if there is none. Imported
+// films can share a name, and then one that isn't imported or else the newest
+// counts. The update changes nothing. Without it, a row that someone else adds
+// at the same moment would not be returned.
 func (q *Queries) TitleByName(ctx context.Context, arg TitleByNameParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, titleByName,
-		arg.Name,
 		arg.Category,
+		arg.Name,
 		arg.Description,
 		arg.Languages,
 		arg.DurationMinutes,

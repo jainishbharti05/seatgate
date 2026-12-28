@@ -32,6 +32,9 @@ type Config struct {
 	StripeSecretKey     string
 	StripeWebhookSecret string
 	StripeAPIBase       string
+	// Only `seatgate import-movies` needs these.
+	TMDBReadToken string
+	TMDBAPIBase   string
 	// How many requests and sign-ins one address may send. Load tests raise
 	// them, because all their shoppers share one address.
 	IPLimitPerMinute     int
@@ -60,6 +63,9 @@ func Load(getenv func(string) string) (Config, error) {
 		StripeSecretKey:     getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeAPIBase:       getenv("STRIPE_API_BASE"),
+
+		TMDBReadToken: getenv("TMDB_READ_TOKEN"),
+		TMDBAPIBase:   cmp.Or(getenv("TMDB_API_BASE"), "https://api.themoviedb.org"),
 
 		MetricsAddr:    getenv("METRICS_ADDR"),
 		TracesEndpoint: getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), // OpenTelemetry's usual name
@@ -121,6 +127,11 @@ func Load(getenv func(string) string) (Config, error) {
 		if u, err := url.Parse(endpoint); err != nil || u.Host == "" {
 			errs = append(errs, errors.New("OTEL_EXPORTER_OTLP_ENDPOINT must be a URL such as http://localhost:4318"))
 		}
+	}
+	// TMDB shows two keys next to each other. The message leaves the value out,
+	// because it is a secret either way.
+	if token := cfg.TMDBReadToken; token != "" && !strings.HasPrefix(token, "eyJ") {
+		errs = append(errs, errors.New("TMDB_READ_TOKEN must be the API Read Access Token, the long one that starts with eyJ, and not the API Key"))
 	}
 	if text := getenv("TRACE_RATIO"); text != "" {
 		ratio, err := strconv.ParseFloat(text, 64)

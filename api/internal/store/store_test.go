@@ -91,3 +91,24 @@ func TestEventsGetATitleAndAVenueWhenTheDatabaseIsUpgraded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, count(`SELECT count(*) FROM events WHERE lower(name) = 'hamlet' AND lower(venue) = 'old mill'`))
 }
+
+func TestFilmsWithOneNameSurviveUndoingTheImport(t *testing.T) {
+	conn, err := sql.Open("pgx", testdb.EmptyDatabase(t))
+	require.NoError(t, err)
+	defer conn.Close()
+	files, err := fs.Sub(db.Migrations, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, conn, files)
+	require.NoError(t, err)
+	_, err = provider.UpTo(t.Context(), 5)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO titles (name, category, tmdb_id, min_age)
+		VALUES ('Night Swim', 'movie', NULL, 7), ('Night Swim', 'movie', 1, NULL), ('Night Swim', 'movie', 2, 12)`)
+	require.NoError(t, err)
+	_, err = provider.DownTo(t.Context(), 4)
+	require.NoError(t, err)
+	var names string
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT string_agg(name, ', ' ORDER BY name) FROM titles`).Scan(&names))
+	require.Equal(t, "Night Swim, Night Swim (TMDB 1), Night Swim (TMDB 2)", names)
+}

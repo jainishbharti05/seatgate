@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Category } from "./api";
 
 // Our own drawings, printed in one ink on the colour of the ticket. "cut" is
@@ -141,7 +141,16 @@ const DEFAULTS: Record<Category, string> = {
   sport: "basketball",
 };
 
-export function Artwork({ of }: { of: { artwork: string; category: Category } }) {
+type Pictured = { artwork: string; category: Category; poster_url: string };
+
+/** The poster of an imported film, or else our own drawing. */
+export function Artwork({ of }: { of: Pictured }) {
+  const [broken, setBroken] = useState(false);
+  if (of.poster_url && !broken) {
+    // The name of the film is right next to it, so there is nothing to add for
+    // people who can't see it.
+    return <img className="film-poster" src={of.poster_url} alt="" width={342} height={513} loading="lazy" onError={() => setBroken(true)} />;
+  }
   const [left, width, drawing] = DRAWINGS[of.artwork] ?? DRAWINGS[DEFAULTS[of.category]]!;
   return (
     <svg className="artwork" viewBox={`${left} 0 ${width} 90`} fill="currentColor" aria-hidden="true">{drawing}</svg>

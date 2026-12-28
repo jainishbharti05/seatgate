@@ -73,10 +73,10 @@ func TestOneTitleShowsSeveralTimesAndVenues(t *testing.T) {
 
 	got, err := title.NewService(pool).Get(t.Context(), film)
 	require.NoError(t, err)
-	minutes := int32(126)
+	minutes, age := int32(126), int32(7)
 	require.Equal(t, title.Title{
 		ID: film, Name: "A Slow Train North", Category: "movie", Description: "A film.",
-		Languages: []string{"Hindi", "English"}, DurationMinutes: &minutes, MinAge: 7,
+		Languages: []string{"Hindi", "English"}, DurationMinutes: &minutes, MinAge: &age,
 	}, got.Title)
 
 	type place struct {
@@ -243,6 +243,10 @@ func TestTheSampleDataFillsSeveralCitiesAndCanBeAddedAgain(t *testing.T) {
 	}
 	testdb.Exec(t, pool, string(seed))
 	first := counts()
+	// Imported films can have the name of a sample, also of one that isn't a film.
+	testdb.Exec(t, pool, `
+		INSERT INTO titles (name, category, tmdb_id) VALUES ('Night Swim', 'movie', 1), ('A Slow Train North', 'movie', 2)`)
+	first[0] += 2
 	testdb.Exec(t, pool, string(seed))
 	require.Equal(t, first, counts(), "the second run changes nothing")
 
@@ -257,7 +261,7 @@ func TestTheSampleDataFillsSeveralCitiesAndCanBeAddedAgain(t *testing.T) {
 	titles := title.NewService(pool)
 	list, err := titles.List(t.Context())
 	require.NoError(t, err)
-	require.Len(t, list, first[0], "every title has a showtime to come")
+	require.Len(t, list, first[0]-2, "every title has a showtime to come")
 	several, labels := 0, map[title.Availability]int{}
 	for _, item := range list {
 		require.NotEmpty(t, item.Artwork)

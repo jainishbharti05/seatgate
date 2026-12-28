@@ -43,6 +43,7 @@ type Events interface {
 type Titles interface {
 	List(ctx context.Context) ([]title.Listed, error)
 	Get(ctx context.Context, titleID uuid.UUID) (title.WithVenues, error)
+	Poster(ctx context.Context, titleID uuid.UUID) (title.Poster, error)
 }
 
 type Holds interface {
@@ -154,6 +155,7 @@ func New(deps Deps) http.Handler {
 
 		r.Get("/titles", s.listTitles)
 		r.Get("/titles/{title_id}", s.getTitle)
+		r.Get("/titles/{title_id}/poster", s.getPoster)
 		r.Get("/events", s.listEvents)
 		r.Get("/events/{event_id}", s.getEvent)
 		r.Get("/events/{event_id}/seats", s.getSeats)
@@ -238,6 +240,27 @@ func (s *server) getTitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, r, http.StatusOK, t)
+}
+
+func (s *server) getPoster(w http.ResponseWriter, r *http.Request) {
+	titleID, err := pathID(r, "title_id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	poster, err := s.Titles.Poster(r.Context(), titleID)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", poster.MediaType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// A new picture has a new address. The end keeps old ones from staying longer
+	// than TMDB allows.
+	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	if _, err := w.Write(poster.Image); err != nil {
+		s.Logger.DebugContext(r.Context(), "write poster", "request_id", requestID(r.Context()), "error", err)
+	}
 }
 
 func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
