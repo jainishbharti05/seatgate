@@ -107,6 +107,36 @@ h1 {
   text-underline-offset: 4px;
 }
 a.link { display: inline-flex; align-items: center; }
+
+/* Both icons lie on top of each other, and light-dark() makes one invisible.
+   So the right one shows from the first moment, before any script runs. */
+.theme-switch {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -11px; /* the icon, not the space around it, ends where the page does */
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.theme-switch::before, .theme-switch::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: 22px;
+  height: 22px;
+  forced-color-adjust: none; /* high contrast mode would paint over the icons */
+  transition: background-color 0.2s, transform 0.35s var(--settle);
+}
+.theme-switch::before { background: light-dark(var(--ink), transparent); mask: url("./moon.svg"); }
+.theme-switch::after { background: light-dark(transparent, var(--ink)); mask: url("./sun.svg"); }
+.theme-switch:hover::before { transform: rotate(-15deg); }
+.theme-switch:hover::after { transform: rotate(45deg); }
+@media (forced-colors: active) {
+  .theme-switch::before { background: light-dark(ButtonText, transparent); }
+  .theme-switch::after { background: light-dark(transparent, ButtonText); }
+}
+
 .inline-select { display: flex; align-items: center; gap: 8px; }
 .inline-select select {
   min-height: 44px;

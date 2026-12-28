@@ -14,10 +14,10 @@ test("the page follows the computer until the visitor picks a mode, on every pag
   await page.emulateMedia({ colorScheme: "light" });
   await background(page).toHaveCSS("background-color", WHITE);
 
-  await page.getByRole("button", { name: "Dark mode" }).click();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await background(page).toHaveCSS("background-color", DARK);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#17161a");
-  await expect(page.getByRole("button", { name: "Light mode" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
 
   const eventId = newEvent(60);
   const event = await (await request.get(`/api/events/${eventId}`)).json();
@@ -25,10 +25,10 @@ test("the page follows the computer until the visitor picks a mode, on every pag
   await page.route("**/queue", (route) => route.abort());
   for (const path of ["/", `/titles/${event.title_id}`, `/events/${eventId}`, `/events/${eventId}/wait`, "/orders"]) {
     await page.goto(path);
-    await expect(page.getByRole("button", { name: "Light mode" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
     await background(page).toHaveCSS("background-color", DARK);
   }
-  await page.getByRole("button", { name: "Light mode" }).click();
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
   await background(page).toHaveCSS("background-color", WHITE);
   await page.goto("/");
   await background(page).toHaveCSS("background-color", WHITE);

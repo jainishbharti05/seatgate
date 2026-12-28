@@ -7,7 +7,7 @@ import { forgetTicket, waitForAdmission, type Place } from "./admission";
 import { api, ApiError, serverNow } from "./api";
 import { eventPath, forgetErrand, readErrand, saveErrand } from "./errand";
 import { count, dateTime } from "./format";
-import { currentTheme, onThemeChange, switchTheme } from "./theme";
+import { onThemeChange, switchTheme, themeSwitchName } from "./theme";
 
 const eventId = location.pathname.split("/")[2] ?? "";
 const errand = readErrand(eventId);
@@ -60,7 +60,10 @@ leave.addEventListener("click", async () => {
 });
 
 const theme = document.getElementById("theme")!;
-const nameTheme = () => { theme.textContent = currentTheme() === "dark" ? "Light mode" : "Dark mode"; };
+const nameTheme = () => {
+  theme.title = themeSwitchName();
+  theme.ariaLabel = theme.title;
+};
 theme.addEventListener("click", switchTheme);
 onThemeChange(nameTheme);
 nameTheme();
