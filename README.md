@@ -64,6 +64,8 @@ The load tests can also run on GitHub: Actions, "Load test", "Run workflow".
 
 `make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
 
+`make test-terraform` checks the [AWS setup](deploy/terraform/README.md). It was never applied, so SeatGate has not run on AWS.
+
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 
 After changing SQL in `api/db/`, run `make generate`.

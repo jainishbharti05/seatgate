@@ -11,7 +11,7 @@ SeatGate sells reserved seats when far more people want them than there are seat
 ```mermaid
 flowchart LR
     B[Browser: React app and static waiting page]
-    LB[nginx locally, ALB on AWS]
+    LB[nginx]
     subgraph Go[One Go binary]
         A1[api instance 1]
         A2[api instance 2]
@@ -90,7 +90,7 @@ The exact SQL is in [DATA_MODEL.md](DATA_MODEL.md) and the queue is in [WAITING_
 Each api instance runs one loop per event that someone is watching. Every 250 ms it reads all seat states from Postgres, compares them with the previous read and sends only the changes.
 
 - On connecting, the browser gets a full `snapshot`, then `delta` messages. After a reconnect it gets a new snapshot, so there is nothing to replay.
-- A comment line is sent every 15 seconds. The load balancer closes idle connections after [60 seconds by default](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html).
+- A comment line is sent every 15 seconds. nginx closes silent ones after a minute here, and an AWS load balancer after [60 seconds by default](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html).
 - A viewer whose connection is too slow for the changes gets a new snapshot instead of a growing backlog.
 - When an instance stops, it ends its streams at once and the browsers connect to the other one, each after a random 0.5 to 2.5 seconds. After more failures in a row they wait longer, up to 40 seconds.
 - The page closes its stream while it is in the background. Without HTTPS a browser opens only 6 connections to a site, so forgotten tabs would block it.
@@ -116,7 +116,7 @@ Protection is layered, cheapest first:
 | monitor (api) | 1 | metrics, only with `METRICS_ADDR` |
 | worker | 8 | sweeper, payments, webhooks |
 
-Two api instances and one worker use at most 58 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
+Two api instances and one worker use at most 58 connections. Postgres allows 100 by default, and the AWS setup sets the same.
 
 **Rate limits**
 
@@ -135,6 +135,8 @@ Two api instances and one worker use at most 58 connections. Check this against 
 **The limit on requests in progress** is per api instance: 40 run, twice the size of the booking pool, and 40 more wait for up to a second. Everyone else gets 429 at once. Checkout has its own 40, because it waits for Stripe, and a slow Stripe must not stop people from holding seats.
 
 **In the browser**, a 429 is not an error at first. The page waits as long as `Retry-After` says plus up to half a second, and sends the same request with the same idempotency key. After 15 seconds it tells the visitor. The waiting page keeps asking and keeps the place.
+
+**Stopping an instance** loses no requests. It finishes those in progress for up to 10 seconds, and nginx sends new ones to the other instance as soon as this one refuses them. Other load balancers go by a health check and need time to notice. For those, `SHUTDOWN_DELAY` keeps the instance working for a while after the signal to stop, and only `/healthz` answers 503.
 
 ## Admin page
 
@@ -198,6 +200,5 @@ Two rules differ from the first plan:
 | --- | --- | --- |
 | Docker Compose on a laptop | Development, the failure demo, the video, real Stripe sandbox payments | None |
 | GitHub Actions | Tests on each push, and a load test anyone can re-run | Free, because the repository is public |
-| AWS, one session of a few hours | Numbers with the load generator on a separate machine | Covered by credits if the account has them |
 
-[ADR 0013](adr/0013-hosting-without-extra-cost.md) has the AWS details and what happens if it has none.
+Nothing runs on AWS. The [Terraform for it](../deploy/terraform/README.md) exists and is checked without an account, but was never applied. [ADR 0013](adr/0013-hosting-without-extra-cost.md) says why.

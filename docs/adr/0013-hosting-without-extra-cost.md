@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-12-27
 
+**Update, 2026-12-28:** the AWS session is dropped, so that nothing can cost money. All published numbers come from Docker Compose and GitHub Actions. The Terraform is in [deploy/terraform](../../deploy/terraform/README.md), marked as not applied and checked without an AWS account. It leaves out the machine for k6. The rest of this record is the plan as it was, with its prices.
+
 **Compared with the first brief:** changes the hosting plan, to avoid extra cost.
 
 ## Context

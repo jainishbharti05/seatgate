@@ -7,15 +7,17 @@ SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
 GITLEAKS := docker run --rm -v "$(CURDIR):/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner
 export STRIPE_CLI_VERSION := v1.57.0
 STRIPE_CLI := stripe/stripe-cli:$(STRIPE_CLI_VERSION)
+# With your user, so the files it downloads belong to you.
+TERRAFORM ?= docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/deploy/terraform:/tf" -w /tf hashicorp/terraform:1.17.3
 # A value from .env, without the quotes that some people put around it.
 from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
 
 help: ## List the commands
-	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: ## Build and start everything on localhost:8080, OBSERVE=1 adds traces, metrics and alerts
 	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay $(OBSERVERS)
@@ -101,6 +103,21 @@ load-compare: ## Day 12 check: Postgres holds against Redis locks, about 20 minu
 
 demo-failure: ## Day 13 check: parts of the system are killed during a sale, about 6 minutes (needs Docker)
 	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh failure
+
+test-terraform: ## Day 14 check: the AWS setup is valid. Needs no AWS account and creates nothing (needs Docker)
+	$(TERRAFORM) fmt -check -diff -recursive
+	$(TERRAFORM) init -backend=false -lockfile=readonly -input=false
+	$(TERRAFORM) validate
+	$(TERRAFORM) test
+
+aws-up: ## COSTS MONEY and was never tried: SeatGate on AWS, read deploy/terraform/README.md first
+	@ALLOWED_CIDR="$(ALLOWED_CIDR)" BUDGET_EMAIL="$(BUDGET_EMAIL)" sh deploy/terraform/aws.sh up
+
+aws-down: ## Delete everything that aws-up made
+	@sh deploy/terraform/aws.sh down
+
+aws-check: ## List what is still there after aws-down
+	@sh deploy/terraform/aws.sh check
 
 lint: ## Check formatting, common mistakes, go.mod and generated code
 	cd api && test -z "$$(gofmt -l . | tee /dev/stderr)"

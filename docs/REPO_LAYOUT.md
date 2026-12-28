@@ -53,7 +53,7 @@ seatgate/
     prometheus/           alert rules, their tests, and the check that fires one
     grafana/              the dashboard
     nginx/
-    terraform/
+    terraform/            the AWS setup, never applied
   docs/                   this folder
 ```
 
@@ -94,6 +94,7 @@ VITE_STRIPE_PUBLISHABLE_KEY=pk_test_replace_me
 OTEL_EXPORTER_OTLP_ENDPOINT=
 TRACE_RATIO=
 METRICS_ADDR=
+SHUTDOWN_DELAY=
 ```
 
 ## Additions to `.gitignore`
