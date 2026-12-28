@@ -36,7 +36,10 @@ export function EventPage({ eventId }: { eventId: string }) {
         <main className="event">
           <div className="event-title">
             <h1>{event.name}</h1>
-            <p>{event.venue}, {dateTime(event.starts_at)}</p>
+            <p>
+              {event.venue}, {event.city}, {dateTime(event.starts_at)}.{" "}
+              <a href={`/titles/${event.title_id}`}>Other times</a>
+            </p>
           </div>
           <SeatMap
             sections={seatMap.sections}

@@ -22,7 +22,8 @@ test("an admin creates an event, and a faster rate shortens the line within 5 se
   await signIn(page);
 
   await page.getByLabel("Event name").fill("Admin test");
-  await page.getByLabel("Venue").fill("Small Hall");
+  await page.getByLabel("Venue").fill(`Small Hall ${crypto.randomUUID()}`);
+  await page.getByLabel("City").fill("Pune");
   await page.getByLabel("People let in per minute").fill("60");
   const floor = page.getByRole("group", { name: "Section 1" });
   await floor.getByLabel("Name").fill("Floor");
@@ -91,7 +92,8 @@ test("an event is created once, even if the first answer is lost", async ({ page
   await signIn(page);
   const name = `Once ${crypto.randomUUID()}`;
   await page.getByLabel("Event name").fill(name);
-  await page.getByLabel("Venue").fill("Hall");
+  await page.getByLabel("Venue").fill(`Hall ${crypto.randomUUID()}`);
+  await page.getByLabel("City").fill("Pune");
   let sent = 0;
   await page.route("**/api/admin/events", async (route) => {
     sent++;
@@ -111,7 +113,8 @@ test("the form keeps what was typed when the server refuses it", async ({ page }
   await page.goto("/admin");
   await signIn(page);
   await page.getByLabel("Event name").fill("Wrong order");
-  await page.getByLabel("Venue").fill("Hall");
+  await page.getByLabel("Venue").fill(`Hall ${crypto.randomUUID()}`);
+  await page.getByLabel("City").fill("Pune");
   await page.getByLabel("Event starts").fill("2030-01-01T20:00");
   await page.getByLabel("Sale starts").fill("2030-01-01T21:00");
   await page.getByRole("button", { name: "Create event" }).click();

@@ -97,11 +97,12 @@ func (c *client) admission(eventID uuid.UUID) string {
 // newEvent creates an event with two seats.
 func newEvent(t *testing.T, pool *pgxpool.Pool) (uuid.UUID, []int64) {
 	t.Helper()
+	titleID, venueID := testdb.NewTitleAndVenue(t, pool)
 	var eventID uuid.UUID
 	var seats []int64
 	require.NoError(t, pool.QueryRow(t.Context(), `
-		INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-		VALUES ('Test', 'Hall', now() + interval '1 day', now(), now(), 100) RETURNING id`).Scan(&eventID))
+		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+		VALUES ($1, $2, now() + interval '1 day', now(), now(), 100) RETURNING id`, titleID, venueID).Scan(&eventID))
 	require.NoError(t, pool.QueryRow(t.Context(), `
 		WITH section AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

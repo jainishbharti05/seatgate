@@ -54,6 +54,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Admin:** `make test-browser` also creates an event in the admin page, puts 500 people in line and raises the rate. The line must shrink visibly faster within 5 seconds. Another test loses the answer to creating an event and expects one event.
 
+**Titles:** a test in Go upgrades a database from before titles existed and checks that every event keeps its id and gets its title and venue. Another adds the sample data twice and expects no change. In the browser, one title shows three times at two venues, and each time opens its own seats.
+
 **Alerts:** `make test-alerts` runs the alert rules against made-up numbers, including cases that must stay silent: a queue that grows although all is well, a lobby, a paused line and a sold-out event. `make check-alert` does it for real. It holds a seat and finds the trace with its SQL in Jaeger, then stops the worker while people wait, expects `QueueStuck` to fire, and expects it to end once the worker is back.
 
 **Real Stripe:** `make test-stripe` makes the same calls to `fakepay` and to the Stripe sandbox, and expects the same answers. It covers create, decline, 3D Secure, capture, cancel, refund and list. The sandbox half is run by hand with the key from `.env`. It is not in CI, so no key is stored on GitHub. Stripe's own card form is tried by hand after `make up-stripe`.

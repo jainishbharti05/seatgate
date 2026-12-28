@@ -16,7 +16,7 @@ import (
 func plan() event.New {
 	rate := int32(60)
 	return event.New{
-		ID: uuid.New(), Name: " Opening Night ", Venue: "Main Hall",
+		ID: uuid.New(), Name: " Opening Night ", Category: "theatre", Venue: "Main Hall", City: " Pune ",
 		StartsAt: time.Now().Add(48 * time.Hour), SaleStartsAt: time.Now().Add(time.Hour),
 		AdmitPerMinute: &rate,
 		Sections: []event.NewSection{
@@ -34,6 +34,8 @@ func TestCreateMakesTheEventAndItsSeats(t *testing.T) {
 	require.True(t, created)
 	require.Equal(t, p.ID, e.ID)
 	require.Equal(t, "Opening Night", e.Name)
+	require.Equal(t, "Main Hall", e.Venue)
+	require.Equal(t, "Pune", e.City)
 	require.EqualValues(t, 60, e.AdmitPerMinute)
 	require.WithinDuration(t, p.StartsAt, e.StartsAt, time.Millisecond)
 	require.Equal(t, 5*time.Minute, e.SaleStartsAt.Sub(e.LobbyOpensAt), "the default")
@@ -57,6 +59,41 @@ func TestCreateMakesTheEventAndItsSeats(t *testing.T) {
 	require.Equal(t, "Balcony", balcony.Name)
 	require.Len(t, balcony.Rows, 1)
 	require.Len(t, balcony.Rows[0].Seats, 2)
+}
+
+func TestEventsOfOneTitleShareItAndItsVenues(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	events := event.NewService(pool)
+	create := func(change func(*event.New)) event.Event {
+		p := plan()
+		change(&p)
+		e, created, err := events.Create(t.Context(), p)
+		require.NoError(t, err)
+		require.True(t, created)
+		return e
+	}
+	first := create(func(*event.New) {})
+	again := create(func(p *event.New) { p.Name, p.Venue, p.City = "OPENING night", "main hall", "pune" })
+	require.Equal(t, first.TitleID, again.TitleID)
+	require.Equal(t, "Opening Night", again.Name, "the title keeps its first spelling")
+	require.Equal(t, "Main Hall", again.Venue)
+
+	film := create(func(p *event.New) { p.Category = "movie" })
+	require.NotEqual(t, first.TitleID, film.TitleID, "a play and a film can have the same name")
+	require.Equal(t, 1, testdb.QueryOne[int](t, pool, `SELECT count(*) FROM venues`))
+	elsewhere := create(func(p *event.New) { p.City = "Delhi" })
+	require.Equal(t, "Delhi", elsewhere.City)
+	require.Equal(t, first.TitleID, elsewhere.TitleID)
+
+	// The same event sent again, after someone changed the form, adds nothing.
+	repeated := plan()
+	repeated.ID, repeated.Name, repeated.Venue = first.ID, "Something else", "Somewhere else"
+	e, created, err := events.Create(t.Context(), repeated)
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, first, e)
+	require.Equal(t, 2, testdb.QueryOne[int](t, pool, `SELECT count(*) FROM titles`))
+	require.Equal(t, 2, testdb.QueryOne[int](t, pool, `SELECT count(*) FROM venues`))
 }
 
 func TestCreatingTheSameEventAtTheSameTimeMakesOne(t *testing.T) {
@@ -95,6 +132,9 @@ func TestCreateRefusesPlansThatCannotWork(t *testing.T) {
 		"long name":             func(p *event.New) { p.Name = strings.Repeat("é", 201) },
 		"name with a zero byte": func(p *event.New) { p.Name = "a\x00b" },
 		"no venue":              func(p *event.New) { p.Venue = "" },
+		"no city":               func(p *event.New) { p.City = " " },
+		"no category":           func(p *event.New) { p.Category = "" },
+		"unknown category":      func(p *event.New) { p.Category = "opera" },
 		"no start":              func(p *event.New) { p.StartsAt = time.Time{} },
 		"already over": func(p *event.New) {
 			p.StartsAt = time.Now().Add(-time.Minute)

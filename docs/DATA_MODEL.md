@@ -12,6 +12,12 @@ The SQL on this page was run against Postgres 16.16 and compiled with sqlc 1.32.
 4. A hold has at most one payment and at most one booking.
 5. Money is a `bigint` number of cents. There are no floats.
 
+## Titles, venues and showtimes
+
+A title is a film, concert or other show. An event is one showtime of it at one venue. Each event has its own seats, prices, holds and queue, so nothing below the `events` table knows about titles, and the rules above work per showtime. Two halls of one venue can show the same film at the same time, so nothing forbids two events with the same title, venue and start.
+
+Names are unique without regard to upper and lower case: titles within a category, venues within a city. Creating an event with a known name therefore adds a showtime instead of a second title.
+
 ## Tables
 
 ```sql
@@ -23,10 +29,32 @@ CREATE TABLE users (
 );
 CREATE UNIQUE INDEX users_email_key ON users (lower(email));
 
+CREATE TABLE titles (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name             text NOT NULL,
+    category         text NOT NULL CHECK (category IN ('movie', 'concert', 'comedy', 'theatre', 'sport')),
+    description      text NOT NULL DEFAULT '',
+    languages        text[] NOT NULL DEFAULT '{}',
+    duration_minutes integer CHECK (duration_minutes > 0), -- NULL means not known
+    min_age          integer NOT NULL DEFAULT 0 CHECK (min_age BETWEEN 0 AND 21), -- 0 means everyone
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX titles_name_key ON titles (category, lower(name));
+
+CREATE TABLE venues (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name       text NOT NULL,
+    city       text NOT NULL,
+    address    text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX venues_name_key ON venues (lower(city), lower(name));
+
+-- One showtime of a title at a venue.
 CREATE TABLE events (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    name                text NOT NULL,
-    venue               text NOT NULL,
+    title_id            uuid NOT NULL REFERENCES titles (id),
+    venue_id            uuid NOT NULL REFERENCES venues (id),
     starts_at           timestamptz NOT NULL,
     lobby_opens_at      timestamptz NOT NULL,
     sale_starts_at      timestamptz NOT NULL,
@@ -38,6 +66,7 @@ CREATE TABLE events (
     created_at          timestamptz NOT NULL DEFAULT now(),
     CHECK (lobby_opens_at <= sale_starts_at AND sale_starts_at < starts_at)
 );
+CREATE INDEX events_title_idx ON events (title_id, starts_at);
 
 CREATE TABLE sections (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

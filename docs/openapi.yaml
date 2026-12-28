@@ -20,7 +20,8 @@ servers:
   - {url: http://localhost:8080, description: Local}
 tags:
   - {name: session, description: Sign-in}
-  - {name: events, description: Events and seat map}
+  - {name: titles, description: What is on and where}
+  - {name: events, description: Showtimes and their seat maps}
   - {name: queue, description: Waiting room}
   - {name: booking, description: Holds and checkout}
   - {name: admin, description: Administration}
@@ -70,6 +71,36 @@ paths:
         "204": {description: Signed out}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/CrossOrigin"}
+        "429": {$ref: "#/components/responses/TooMany"}
+  /api/titles:
+    get:
+      tags: [titles]
+      operationId: listTitles
+      summary: List what is on
+      security: []
+      responses:
+        "200":
+          description: Titles with a showtime to come, soonest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [titles]
+                properties:
+                  titles: {type: array, items: {$ref: "#/components/schemas/Title"}}
+        "429": {$ref: "#/components/responses/TooMany"}
+  /api/titles/{title_id}:
+    parameters: [{$ref: "#/components/parameters/TitleId"}]
+    get:
+      tags: [titles]
+      operationId: getTitle
+      summary: Get one title with its venues and showtimes
+      security: []
+      responses:
+        "200":
+          description: The title. A title whose showtimes are all over has no venues.
+          content: {application/json: {schema: {$ref: "#/components/schemas/TitleWithVenues"}}}
+        "404": {$ref: "#/components/responses/NotFound"}
         "429": {$ref: "#/components/responses/TooMany"}
   /api/events:
     get:
@@ -468,6 +499,7 @@ components:
     session: {type: apiKey, in: cookie, name: sg_session}
     admin: {type: apiKey, in: cookie, name: sg_admin}
   parameters:
+    TitleId: {name: title_id, in: path, required: true, schema: {type: string, format: uuid}}
     EventId: {name: event_id, in: path, required: true, schema: {type: string, format: uuid}}
     HoldId: {name: hold_id, in: path, required: true, schema: {type: string, format: uuid}}
     IdempotencyKey:
@@ -519,13 +551,56 @@ components:
       properties:
         id: {type: string, format: uuid}
         email: {type: string, format: email}
-    Event:
+    Category: {type: string, enum: [movie, concert, comedy, theatre, sport]}
+    Title:
       type: object
-      required: [id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      required: [id, name, category, description, languages, duration_minutes, min_age]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
+        category: {$ref: "#/components/schemas/Category"}
+        description: {type: string, description: Can be empty}
+        languages: {type: array, items: {type: string}, description: Empty when not known}
+        duration_minutes: {type: [integer, "null"], minimum: 1, description: Null when not known}
+        min_age: {type: integer, minimum: 0, description: 0 means everyone}
+    TitleWithVenues:
+      allOf:
+        - {$ref: "#/components/schemas/Title"}
+        - type: object
+          required: [venues]
+          properties:
+            venues:
+              type: array
+              description: Sorted by city and name
+              items:
+                type: object
+                required: [id, name, city, address, showtimes]
+                properties:
+                  id: {type: string, format: uuid}
+                  name: {type: string}
+                  city: {type: string}
+                  address: {type: string, description: Can be empty}
+                  showtimes:
+                    type: array
+                    description: Those that have not started, soonest first
+                    minItems: 1
+                    items:
+                      type: object
+                      required: [event_id, starts_at, sale_starts_at]
+                      properties:
+                        event_id: {type: string, format: uuid, description: The event that has the seats}
+                        starts_at: {type: string, format: date-time}
+                        sale_starts_at: {type: string, format: date-time}
+    Event:
+      type: object
+      description: One showtime of a title at a venue, with its own seats and waiting room
+      required: [id, title_id, name, venue, city, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      properties:
+        id: {type: string, format: uuid}
+        title_id: {type: string, format: uuid}
+        name: {type: string, description: The name of the title}
         venue: {type: string}
+        city: {type: string}
         starts_at: {type: string, format: date-time}
         lobby_opens_at: {type: string, format: date-time}
         sale_starts_at: {type: string, format: date-time}
@@ -638,11 +713,17 @@ components:
         created_at: {type: string, format: date-time}
     NewEvent:
       type: object
-      required: [id, name, venue, starts_at, sale_starts_at, admit_per_minute, sections]
+      description: |
+        The event becomes a showtime of the title with this name and category, at
+        the venue with this name in this city. Those that don't exist are added.
+        Upper and lower case make no difference.
+      required: [id, name, category, venue, city, starts_at, sale_starts_at, admit_per_minute, sections]
       properties:
         id: {type: string, format: uuid, description: A new UUID for each event. Keep it when retrying.}
         name: {type: string, minLength: 1, maxLength: 200}
+        category: {$ref: "#/components/schemas/Category"}
         venue: {type: string, minLength: 1, maxLength: 200}
+        city: {type: string, minLength: 1, maxLength: 200}
         starts_at: {type: string, format: date-time, description: "In the future, at most 5 years ahead"}
         sale_starts_at: {type: string, format: date-time}
         lobby_opens_at: {type: string, format: date-time, description: Default is 5 minutes before the sale}

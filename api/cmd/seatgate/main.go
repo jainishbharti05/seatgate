@@ -35,6 +35,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/telemetry"
+	"github.com/jainishbharti05/seatgate/api/internal/title"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
@@ -229,6 +230,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
 		Logger:      logger,
+		Titles:      title.NewService(readPool),
 		Events:      event.NewService(readPool),
 		Seats:       seats.hub,
 		Holds:       seats.holds,

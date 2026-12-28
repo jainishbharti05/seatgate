@@ -45,7 +45,7 @@ export function AdminEvent({ eventId, explain }: { eventId: string; explain: (er
         <>
           <h1>{event.name}</h1>
           <p>
-            {event.venue}, {dateTime(event.starts_at)}. Sale starts {dateTime(event.sale_starts_at)}.{" "}
+            {event.venue}, {event.city}, {dateTime(event.starts_at)}. Sale starts {dateTime(event.sale_starts_at)}.{" "}
             <a href={`/events/${event.id}`}>Seat map</a>
           </p>
         </>

@@ -2,10 +2,18 @@
 SELECT EXISTS (SELECT 1 FROM events WHERE id = @event_id);
 
 -- name: ListEvents :many
-SELECT * FROM events ORDER BY starts_at, id;
+SELECT sqlc.embed(e), t.name, v.name AS venue, v.city
+FROM events e
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
+ORDER BY e.starts_at, e.id;
 
 -- name: GetEvent :one
-SELECT * FROM events WHERE id = @event_id;
+SELECT sqlc.embed(e), t.name, v.name AS venue, v.city
+FROM events e
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
+WHERE e.id = @event_id;
 
 -- name: SeatMap :many
 -- Every seat of an event with its section and current state, in display order.
@@ -49,8 +57,8 @@ ORDER BY sale_starts_at, id;
 
 -- name: InsertEvent :execrows
 -- Inserts nothing if the id exists, so that sending an event twice is safe.
-INSERT INTO events (id, name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-VALUES (@id, @name, @venue, @starts_at, @lobby_opens_at, @sale_starts_at, @admit_per_minute)
+INSERT INTO events (id, title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+VALUES (@id, @title_id, @venue_id, @starts_at, @lobby_opens_at, @sale_starts_at, @admit_per_minute)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: InsertSection :exec
@@ -70,8 +78,8 @@ CROSS JOIN generate_series(1, @row_count::integer) AS r (n)
 CROSS JOIN generate_series(1, @seats_per_row::integer) AS seat (n)
 ORDER BY r.n, seat.n;
 
--- name: SetAdmissionRate :one
-UPDATE events SET admit_per_minute = @admit_per_minute WHERE id = @event_id RETURNING *;
+-- name: SetAdmissionRate :execrows
+UPDATE events SET admit_per_minute = @admit_per_minute WHERE id = @event_id;
 
 -- name: EventSales :one
 -- Counts seats by the same rules as SeatMap. A booking counts as revenue once

@@ -241,10 +241,10 @@ func (r *Room) event(ctx context.Context, id uuid.UUID) (store.Event, error) {
 		case err != nil:
 			r.logger.Warn("waiting room uses an old version of the event", "event_id", id, "error", err)
 		case !ok:
-			known = &knownEvent{Event: e}
+			known = &knownEvent{Event: e.Event}
 			r.events[id] = known
 		default:
-			known.Event = e
+			known.Event = e.Event
 		}
 		known.readAt = time.Now()
 		return known.Event, nil

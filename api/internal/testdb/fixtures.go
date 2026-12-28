@@ -13,12 +13,26 @@ import (
 // SeatPrice is what every seat of NewEvent costs, in cents.
 const SeatPrice = 5000
 
+// NewTitleAndVenue returns what every event needs: something to see and a place.
+// All tests on one database share them.
+func NewTitleAndVenue(t *testing.T, pool *pgxpool.Pool) (titleID, venueID uuid.UUID) {
+	t.Helper()
+	titleID = QueryOne[uuid.UUID](t, pool, `
+		INSERT INTO titles (name, category) VALUES ('Test', 'concert')
+		ON CONFLICT (category, lower(name)) DO UPDATE SET name = titles.name RETURNING id`)
+	venueID = QueryOne[uuid.UUID](t, pool, `
+		INSERT INTO venues (name, city) VALUES ('Hall', 'Mumbai')
+		ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name RETURNING id`)
+	return titleID, venueID
+}
+
 // NewEvent creates an event with one row of seats and returns the seat ids.
 func NewEvent(t *testing.T, pool *pgxpool.Pool, holdSeconds, paymentSeconds, seats int) (uuid.UUID, []int64) {
 	t.Helper()
+	titleID, venueID := NewTitleAndVenue(t, pool)
 	eventID := QueryOne[uuid.UUID](t, pool, `
-		INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-		VALUES ('Test', 'Hall', now() + interval '1 day', now(), now(), 100, $1, $2) RETURNING id`, holdSeconds, paymentSeconds)
+		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
+		VALUES ($1, $2, now() + interval '1 day', now(), now(), 100, $3, $4) RETURNING id`, titleID, venueID, holdSeconds, paymentSeconds)
 	seatIDs := QueryOne[[]int64](t, pool, `
 		WITH section AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

@@ -2,14 +2,16 @@ import "@fontsource-variable/archivo/standard.css";
 import "./styles.css";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { EventList } from "./EventList";
 import { EventPage } from "./EventPage";
+import { TitleList } from "./TitleList";
+import { TitlePage } from "./TitlePage";
 
 // Shoppers don't load the code of the admin pages.
 const AdminPage = lazy(() => import("./AdminPage"));
 
-// Four pages don't need a router library. nginx serves this app for every path.
+// Five pages don't need a router library. nginx serves this app for every path.
 const eventId = location.pathname.match(/^\/events\/([^/]+)\/?$/)?.[1];
+const titleId = location.pathname.match(/^\/titles\/([^/]+)\/?$/)?.[1];
 const admin = location.pathname.match(/^\/admin(?:\/events\/([^/]+))?\/?$/);
 
 // If a bank sends the shopper back here, Stripe adds the payment's secret to
@@ -26,8 +28,10 @@ createRoot(document.getElementById("root")!).render(
       </Suspense>
     ) : eventId ? (
       <EventPage eventId={eventId} />
+    ) : titleId ? (
+      <TitlePage titleId={titleId} />
     ) : (
-      <EventList />
+      <TitleList />
     )}
   </StrictMode>,
 );

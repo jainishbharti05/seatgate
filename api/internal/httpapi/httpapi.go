@@ -20,6 +20,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
+	"github.com/jainishbharti05/seatgate/api/internal/title"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -37,6 +38,11 @@ type Events interface {
 	Create(ctx context.Context, n event.New) (e event.Event, created bool, err error)
 	SetRate(ctx context.Context, eventID uuid.UUID, perMinute int32) (event.Event, error)
 	Sales(ctx context.Context, eventID uuid.UUID) (event.Sales, error)
+}
+
+type Titles interface {
+	List(ctx context.Context) ([]title.Title, error)
+	Get(ctx context.Context, titleID uuid.UUID) (title.WithVenues, error)
 }
 
 type Holds interface {
@@ -101,6 +107,7 @@ type Limits struct {
 // Deps is everything the handlers use.
 type Deps struct {
 	Logger   *slog.Logger
+	Titles   Titles
 	Events   Events
 	Seats    Seats
 	Holds    Holds
@@ -145,6 +152,8 @@ func New(deps Deps) http.Handler {
 		r.Use(withTimeout(requestTimeout))
 		r.Use(s.refuseOtherSites, findClientIP, s.limitIP, limitBody)
 
+		r.Get("/titles", s.listTitles)
+		r.Get("/titles/{title_id}", s.getTitle)
 		r.Get("/events", s.listEvents)
 		r.Get("/events/{event_id}", s.getEvent)
 		r.Get("/events/{event_id}/seats", s.getSeats)
@@ -206,6 +215,29 @@ func pathID(r *http.Request, name string) (uuid.UUID, error) {
 	}
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("seatgate."+name, id.String()))
 	return id, nil
+}
+
+func (s *server) listTitles(w http.ResponseWriter, r *http.Request) {
+	titles, err := s.Titles.List(r.Context())
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"titles": titles})
+}
+
+func (s *server) getTitle(w http.ResponseWriter, r *http.Request) {
+	titleID, err := pathID(r, "title_id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	t, err := s.Titles.Get(r.Context(), titleID)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeJSON(w, r, http.StatusOK, t)
 }
 
 func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
