@@ -2,6 +2,24 @@
 
 `make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
+## Day 13: parts fail during a sale
+
+`make demo-failure` on the cloud machine, one run on 2026-12-28, commit f291782. 400 shoppers want 500 seats, and 90 people a minute are let in. [TESTING.md](TESTING.md#failure-demo) says what is broken and when.
+
+| What failed | For how long | What had to work again | It did after | Bookings confirmed until then |
+| --- | --- | --- | --- | --- |
+| One of two api instances killed | 20.4 s | The event page | 0.3 s, long before the instance was back | 0 |
+| All webhooks refused | 60.2 s | Webhooks | 60.8 s, so 0.7 s after the repair | 58 |
+| Worker killed while people paid | 20.2 s | Letting people in | 21.3 s, so 1.1 s after the repair | 0 |
+| Redis killed and started again | 0.5 s | Letting people in | 1.0 s, so 0.5 s after the repair | 2 |
+
+- **All 500 seats were sold, and none twice.** All four audit queries found nothing, and the 221 bookings match the money at `fakepay` and what the shoppers were told.
+- **Without webhooks, bookings go on.** The worker asks for the state of unfinished payments. Those people waited longer: over the whole run, half of the bookings were confirmed within 2 seconds of the card being accepted, and the slowest took 22 seconds.
+- **While the worker is dead, nobody is let in and nothing is confirmed.** Both went on by themselves once it was back.
+- **The line survived the kill of Redis.** 0.2% of 23,019 requests failed in the whole run, and nobody had to give up. 13 live seat maps lost their connection and opened it again.
+
+The sale was checked every 250 ms, so the times are only that exact. An earlier run with nearly the same code gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery.
+
 ## Day 12: Postgres holds or Redis locks
 
 `make load-compare SHOPPERS=2000` on the cloud machine, one run each on 2026-12-28, commit fca391c. 2,000 shoppers want 500 seats, and a payment has 30 seconds. [ADR 0010](adr/0010-redis-lock-comparison.md) says how the Redis versions work.

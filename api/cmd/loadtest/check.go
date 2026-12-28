@@ -58,12 +58,21 @@ type run struct {
 	seats          int
 	bookings       []booking
 	captured       map[string]int64 // cents by PaymentIntent, from fakepay
-	violations     int              // rows that the audit queries returned
-	unfinished     int              // holds and payments that never ended
-	slowestRelease time.Duration    // of an expired hold, by the sweeper
+	audits         []audit
+	unfinished     int           // holds and payments that never ended
+	slowestRelease time.Duration // of an expired hold, by the sweeper
 	admitPerMinute int
 	hasLobby       bool
 	live           liveReport
+	// Only for the failure demo.
+	timeline []entry
+	outages  []outage
+}
+
+// audit is one of the queries in api/db/queries/audits.sql.
+type audit struct {
+	finds string
+	rows  int
 }
 
 type result struct {
@@ -146,8 +155,10 @@ func check(r run) []result {
 	if r.live.Wrong > 0 || r.live.Compared == 0 {
 		live = append(live, fmt.Sprintf("%d of %d are wrong", r.live.Wrong, r.live.Compared))
 	}
-	if r.violations > 0 {
-		audits = append(audits, fmt.Sprintf("%d rows", r.violations))
+	for _, a := range r.audits {
+		if a.rows > 0 {
+			audits = append(audits, fmt.Sprintf("%s: %d", a.finds, a.rows))
+		}
 	}
 	if r.unfinished > 0 {
 		finished = append(finished, fmt.Sprintf("%d are still open after %s", r.unfinished, finishTimeout))
@@ -155,7 +166,7 @@ func check(r run) []result {
 	if r.serverErrors >= maxServerErrors {
 		serverErrors = append(serverErrors, fmt.Sprintf("%.2f%% failed", 100*r.serverErrors))
 	}
-	return []result{
+	results := []result{
 		{checkSoldTwice, soldTwice},
 		{checkBookings, bookings},
 		{checkCaptures, captures},
@@ -164,9 +175,12 @@ func check(r run) []result {
 		{checkRate, rate},
 		{checkLive, live},
 		{checkFinished, finished},
-		{checkErrors, serverErrors},
 		{checkReports, reports},
 	}
+	if r.timeline != nil {
+		return append(results, checkFailures(r)...)
+	}
+	return append(results, result{checkErrors, serverErrors})
 }
 
 // fasterThan looks at every span of time in which people were let in. The rate

@@ -129,11 +129,29 @@ These versions compile only with the build tag `lockbench`, and `make lint` chec
 
 ## Failure demo
 
-`make demo-failure` runs the `sale` scenario and, on a timer:
+`make demo-failure` runs the crowd of `sale` and breaks four things while seats are being sold. The times count from the start of the sale.
 
-1. Kills one api instance with `docker kill`.
-2. Blocks the webhook path at nginx for 60 seconds.
-3. Kills the worker during payments and starts it 20 seconds later.
-4. Restarts Redis.
+| When | What `loadtest/break.sh` does |
+| --- | --- |
+| 0:15 to 0:35 | Kills one of the two api instances with `docker kill` and starts it again |
+| 0:45 to 1:45 | nginx answers 503 to every webhook. `fakepay` never sends a webhook again, so these are lost for good. |
+| 2:00 to 2:20 | Kills the worker while people pay and starts it again |
+| 2:40 | Kills Redis and starts it again at once. It reads its queue back from the append-only file. |
 
-It then prints the audit results, the queue length over time and the time to recover for each step. The same output is used in the video.
+400 shoppers want 500 seats, and 90 people a minute are let in. With the rate of `sale`, the seats would be gone before the last failure. `make demo-failure SHOPPERS=800` only makes the line longer.
+
+A small program, `loadtest watch`, looks at the sale 4 times a second: it opens the event page through nginx, and reads the line from Redis and the bookings from Postgres. The report shows the line over time, how long each part needed to work again, and the result of each audit query. The same output is used in the video.
+
+It fails if a check of the load test fails, or if one of these is not true:
+
+- Every failure hit a sale in progress, with people in line, people paying and seats left. While webhooks are blocked, none arrives, and while the worker is dead, nobody is let in. Otherwise the demo would prove nothing.
+- Within 35 seconds of each repair, the part works again and bookings follow. Work that a dead worker had begun is free again after 30 seconds.
+- No shopper gave up because of an error.
+
+The limit of 0.1% server errors is the one check that is left out. While Redis is gone, asking for the place in line fails and the shopper asks again. The report shows the share.
+
+CI runs it for every pull request.
+
+## Load tests in GitHub Actions
+
+The workflow "Load test" is started by hand: open Actions, choose "Load test" and "Run workflow", and pick `load-sale`, `load-spike`, `demo-failure` or `load-compare`. The report appears on the page of the run. The artifact has the report, what each shopper was told, k6's summary and, if the test failed, the logs of all services. The workflow also runs when a pull request changes it.

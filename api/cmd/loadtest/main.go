@@ -1,6 +1,8 @@
 // Command loadtest does the parts of a load test that k6 can't. "event" creates
-// an event to sell, "pages" keeps the shoppers' live seat maps open, and "check" compares what the shoppers were told with what
-// is in Postgres and at fakepay. loadtest/run.sh runs them around k6.
+// an event to sell, "pages" keeps the shoppers' live seat maps open, "watch"
+// records a sale in which things break, and "check" compares what the shoppers
+// were told with what is in Postgres and at fakepay. loadtest/run.sh runs them
+// around k6.
 package main
 
 import (
@@ -9,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,6 +24,7 @@ import (
 
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
 // finishTimeout is how long payments may take to finish after the last shopper
@@ -39,7 +43,7 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	usage := errors.New("usage: loadtest event spike|sale|limits|compare | loadtest pages EVENT_ID | loadtest check|record EVENT_ID SHOPPERS RESULTS_FOLDER | loadtest compare SHOPPERS RESULTS_FOLDER")
+	usage := errors.New("usage: loadtest event spike|sale|limits|compare|failure | loadtest pages|watch EVENT_ID | loadtest check|record|failure EVENT_ID SHOPPERS RESULTS_FOLDER | loadtest compare SHOPPERS RESULTS_FOLDER")
 	if len(args) == 0 {
 		return usage
 	}
@@ -77,7 +81,19 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 			return fmt.Errorf("event id: %w", err)
 		}
 		return servePages(ctx, pool, eventID, getenv("API_URL"))
-	case (args[0] == "check" || args[0] == "record") && len(args) == 4:
+	case args[0] == "watch" && len(args) == 2:
+		eventID, err := uuid.Parse(args[1])
+		if err != nil {
+			return fmt.Errorf("event id: %w", err)
+		}
+		rdb, err := waitroom.Connect(cfg.RedisURL)
+		if err != nil {
+			return err
+		}
+		defer rdb.Close()
+		room := waitroom.NewRoom(rdb, pool, nil, slog.New(slog.DiscardHandler)) // only to count people
+		return serveWatch(ctx, newWatcher(pool, room, eventID, getenv("API_URL"), out))
+	case (args[0] == "check" || args[0] == "record" || args[0] == "failure") && len(args) == 4:
 		eventID, err := uuid.Parse(args[1])
 		if err != nil {
 			return fmt.Errorf("event id: %w", err)
@@ -92,6 +108,12 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 		}
 		if args[0] == "record" { // one run of a comparison, which can fail on purpose
 			return json.NewEncoder(out).Encode(newCompareRow(r, k6))
+		}
+		if args[0] == "failure" {
+			if r.timeline, err = readTimeline(args[3]); err != nil {
+				return fmt.Errorf("read timeline: %w", err)
+			}
+			r.outages = outages(r.timeline)
 		}
 		return report(r, k6, getenv, out)
 	default:
@@ -148,6 +170,8 @@ var sales = map[string]sale{
 	// Payments time out while others still look for seats, see SLOW_PAYMENTS in
 	// loadtest/shopper.js.
 	"compare": {0, 100_000, 30},
+	// Slow, so that seats are still being sold when the last thing breaks.
+	"failure": {30 * time.Second, 90, 60},
 }
 
 // createEvent adds an event with 500 seats. Holds are short, so

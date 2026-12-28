@@ -12,7 +12,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -98,6 +98,9 @@ load-limits: ## Day 9 check: people who go too fast get 429, and others can stil
 
 load-compare: ## Day 12 check: Postgres holds against Redis locks, about 20 minutes (needs Docker and `make down`)
 	SHOPPERS="$(SHOPPERS)" sh loadtest/compare.sh
+
+demo-failure: ## Day 13 check: parts of the system are killed during a sale, about 6 minutes (needs Docker)
+	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh failure
 
 lint: ## Check formatting, common mistakes, go.mod and generated code
 	cd api && test -z "$$(gofmt -l . | tee /dev/stderr)"
