@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In the first load test, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. A proper waiting page and live seat updates come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. Rate limits and an admin page come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -44,9 +44,11 @@ make lint
 
 Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to the real Stripe sandbox and expects the same answers.
 
-`make test-browser` buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. The first run downloads a Chromium.
+`make test-browser` buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. It also measures how long another browser takes to show a held seat, and fails above half a second. The first run downloads a Chromium.
 
 `make load-spike` sends 1,000 shoppers for 500 seats at once, through nginx and two api instances. Afterwards it compares what each of them was told with Postgres and `fakepay`, and prints latencies. It takes about 2 minutes, needs only Docker and uses a database of its own. `make up` brings yours back.
+
+`make load-sale` sends the same crowd, but the event has a lobby and lets in 1,500 people a minute, so everyone waits in line. It also checks that nobody was let in faster than that. It takes about 2 to 4 minutes.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 
