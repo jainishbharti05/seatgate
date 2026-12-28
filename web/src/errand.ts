@@ -2,9 +2,12 @@
 // kept in the tab, so the waiting page can show it without asking the server,
 // and the event page can go on with it afterwards.
 
+import type { Category } from "./api";
+
 export type Errand = {
   seatIds: number[];
   eventName: string;
+  category: Category;
   saleStartsAt: string;
   /** The waiting is over, so the event page should hold the seats now. */
   admitted: boolean;

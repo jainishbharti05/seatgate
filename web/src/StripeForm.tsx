@@ -3,23 +3,29 @@ import type { Appearance, Stripe } from "@stripe/stripe-js";
 // The "pure" version loads Stripe's script only when asked to.
 import { loadStripe } from "@stripe/stripe-js/pure";
 import { useEffect, useState, type FormEvent } from "react";
+import { useTheme } from "./Bar";
 import { isAuthorized, type CardFormProps } from "./cardForm";
 import { money } from "./format";
 
 const LOAD_ERROR = "The card form could not be loaded. Check your connection and reload the page. Your seats stay held until the timer ends.";
 
 // The fields are in Stripe's own frame, so our stylesheet can't reach them.
-const appearance: Appearance = {
+// These are its colours --ink, --alert and --bg.
+const look = (ink: string, alert: string, paper: string): Appearance => ({
   theme: "flat",
   variables: {
-    colorPrimary: "#17332b",
-    colorText: "#17332b",
-    colorDanger: "#a3203f",
-    colorBackground: "#ffffff",
-    borderRadius: "4px",
+    colorPrimary: ink,
+    colorText: ink,
+    colorDanger: alert,
+    colorBackground: paper,
+    borderRadius: "3px",
     fontFamily: "sans-serif",
   },
-  rules: { ".Input": { border: "1px solid #17332b" } },
+  rules: { ".Input": { border: `1px solid ${ink}` } },
+});
+const APPEARANCE = {
+  light: look("#17161a", "#a3203f", "#ffffff"),
+  dark: look("#f2f0f4", "#ff9db0", "#17161a"),
 };
 
 /** The card goes from Stripe's frame to Stripe. We never see it. */
@@ -45,10 +51,12 @@ export default function StripeForm(props: CardFormProps) {
     };
   }, [clientSecret, onAuthorized]);
 
+  const theme = useTheme();
+
   if (failed) return <p className="card-error" role="alert">{LOAD_ERROR}</p>;
   if (!stripe) return <p>Loading the card form…</p>;
   return (
-    <Elements stripe={stripe} options={{ clientSecret, appearance }}>
+    <Elements stripe={stripe} options={{ clientSecret, appearance: APPEARANCE[theme] }}>
       <CardFields {...props} />
     </Elements>
   );

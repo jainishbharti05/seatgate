@@ -25,8 +25,8 @@ export const SeatMap = memo(function SeatMap({ sections, selected, mine, canChoo
     <div className="hall" ref={hall}>
       <div className="hall-plan">
         <div className="stage">Stage</div>
-        {sections.map((section, i) => (
-          <section key={section.id} className={`tier tier-${i % 3}`} aria-label={section.name}>
+        {sections.map((section) => (
+          <section key={section.id} className="tier" aria-label={section.name}>
             <h2>
               {section.name} <span>{money(section.price_cents)}</span>
             </h2>

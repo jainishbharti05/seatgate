@@ -18,6 +18,8 @@ A title is a film, concert or other show. An event is one showtime of it at one 
 
 Names are unique without regard to upper and lower case: titles within a category, venues within a city. Creating an event with a known name therefore adds a showtime instead of a second title.
 
+The home page shows how full each showtime is, and that means counting all seats of all showtimes to come. Each api instance does it at most once every 10 seconds, when someone asks, and answers everyone else from memory. "Filling fast" starts at 50% sold and "Almost full" at 85%. Held seats don't count, because most holds end without a sale. The seat map itself never uses these numbers.
+
 ## Tables
 
 ```sql
@@ -33,6 +35,7 @@ CREATE TABLE titles (
     id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     name             text NOT NULL,
     category         text NOT NULL CHECK (category IN ('movie', 'concert', 'comedy', 'theatre', 'sport')),
+    artwork          text NOT NULL DEFAULT '', -- a drawing in the web app, empty means the one of the category
     description      text NOT NULL DEFAULT '',
     languages        text[] NOT NULL DEFAULT '{}',
     duration_minutes integer CHECK (duration_minutes > 0), -- NULL means not known
@@ -46,6 +49,7 @@ CREATE TABLE venues (
     name       text NOT NULL,
     city       text NOT NULL,
     address    text NOT NULL DEFAULT '',
+    time_zone  text NOT NULL DEFAULT 'Asia/Kolkata', -- showtimes are shown in it
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX venues_name_key ON venues (lower(city), lower(name));

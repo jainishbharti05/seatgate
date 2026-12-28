@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Event, type Stats } from "./api";
-import { dateTime, money } from "./format";
+import { dayAndTime, money } from "./format";
 
 const REFRESH_MS = 1000;
 
@@ -45,7 +45,7 @@ export function AdminEvent({ eventId, explain }: { eventId: string; explain: (er
         <>
           <h1>{event.name}</h1>
           <p>
-            {event.venue}, {event.city}, {dateTime(event.starts_at)}. Sale starts {dateTime(event.sale_starts_at)}.{" "}
+            {event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}. Sale starts {dayAndTime(event.sale_starts_at, event.time_zone)}.{" "}
             <a href={`/events/${event.id}`}>Seat map</a>
           </p>
         </>

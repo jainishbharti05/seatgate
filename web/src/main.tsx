@@ -1,9 +1,9 @@
-import "@fontsource-variable/archivo/standard.css";
+import "@fontsource-variable/familjen-grotesk/wght.css";
 import "./styles.css";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { EventPage } from "./EventPage";
-import { TitleList } from "./TitleList";
+import { HomePage } from "./HomePage";
 import { TitlePage } from "./TitlePage";
 
 // Shoppers don't load the code of the admin pages.
@@ -31,7 +31,7 @@ createRoot(document.getElementById("root")!).render(
     ) : titleId ? (
       <TitlePage titleId={titleId} />
     ) : (
-      <TitleList />
+      <HomePage />
     )}
   </StrictMode>,
 );

@@ -1,12 +1,14 @@
 package event
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata" // the time zones, because the container has none
 	"unicode"
 	"unicode/utf8"
 	"uuid"
@@ -18,6 +20,10 @@ import (
 
 const (
 	maxNameLength  = 200
+	maxTextLength  = 2_000
+	maxLanguages   = 10
+	maxMinutes     = 24 * 60
+	maxMinAge      = 21
 	maxAdmitRate   = 100_000
 	maxSections    = 20
 	maxRows        = 50
@@ -30,8 +36,9 @@ const (
 	minPriceCents = 50
 	maxPriceCents = 10_000_000
 
-	defaultLobby = 5 * time.Minute
-	maxYears     = 5
+	defaultLobby    = 5 * time.Minute
+	defaultTimeZone = "Asia/Kolkata"
+	maxYears        = 5
 )
 
 // categories are the ones that the titles table allows.
@@ -53,10 +60,19 @@ type New struct {
 	ID uuid.UUID `json:"id"`
 	// Name and Category say which title this is a showtime of, and Venue and City
 	// where. Create adds the ones that don't exist yet.
-	Name         string     `json:"name"`
-	Category     string     `json:"category"`
-	Venue        string     `json:"venue"`
-	City         string     `json:"city"`
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	Venue    string `json:"venue"`
+	City     string `json:"city"`
+	// The next four describe a new title, and the two after them a new venue. If
+	// the title or the venue exists, it stays as it is.
+	Description     string   `json:"description"`
+	Languages       []string `json:"languages"`
+	DurationMinutes *int32   `json:"duration_minutes"` // nil means not known
+	MinAge          int32    `json:"min_age"`          // 0 means everyone
+	Address         string   `json:"address"`
+	TimeZone        string   `json:"time_zone"` // empty means India's
+
 	StartsAt     time.Time  `json:"starts_at"`
 	SaleStartsAt time.Time  `json:"sale_starts_at"`
 	LobbyOpensAt *time.Time `json:"lobby_opens_at"` // nil means some minutes before the sale
@@ -76,6 +92,12 @@ type NewSection struct {
 // lobby, or an InvalidError.
 func (n New) checked(now time.Time) (New, error) {
 	n.Name, n.Venue, n.City = strings.TrimSpace(n.Name), strings.TrimSpace(n.Venue), strings.TrimSpace(n.City)
+	n.Description, n.Address, n.TimeZone = strings.TrimSpace(n.Description), strings.TrimSpace(n.Address), cmp.Or(n.TimeZone, defaultTimeZone)
+	languages := make([]string, len(n.Languages)) // never nil, which would be NULL
+	for i, language := range n.Languages {
+		languages[i] = strings.TrimSpace(language)
+	}
+	n.Languages = languages
 	if n.LobbyOpensAt == nil {
 		n.LobbyOpensAt = new(n.SaleStartsAt.Add(-defaultLobby))
 	}
@@ -90,6 +112,18 @@ func (n New) checked(now time.Time) (New, error) {
 		return New{}, invalid("The event needs a venue of at most %d characters.", maxNameLength)
 	case !validName(n.City):
 		return New{}, invalid("The venue needs a city of at most %d characters.", maxNameLength)
+	case utf8.RuneCountInString(n.Description) > maxTextLength:
+		return New{}, invalid("The description can have at most %d characters.", maxTextLength)
+	case len(n.Languages) > maxLanguages || slices.ContainsFunc(n.Languages, func(l string) bool { return !validName(l) }):
+		return New{}, invalid("The event can have at most %d languages, each with a name.", maxLanguages)
+	case n.DurationMinutes != nil && (*n.DurationMinutes < 1 || *n.DurationMinutes > maxMinutes):
+		return New{}, invalid("The length has to be between 1 and %d minutes.", maxMinutes)
+	case n.MinAge < 0 || n.MinAge > maxMinAge:
+		return New{}, invalid("The age limit has to be between 0 and %d.", maxMinAge)
+	case n.Address != "" && !validName(n.Address):
+		return New{}, invalid("The address can have at most %d characters.", maxNameLength)
+	case !validTimeZone(n.TimeZone):
+		return New{}, invalid("The time zone has to be a name such as %s.", defaultTimeZone)
 	case !n.StartsAt.After(now):
 		return New{}, invalid("The event has to start in the future.")
 	case n.StartsAt.After(now.AddDate(maxYears, 0, 0)) || n.LobbyOpensAt.Before(now.AddDate(-maxYears, 0, 0)):
@@ -135,6 +169,12 @@ func validName(name string) bool {
 	return name != "" && utf8.RuneCountInString(name) <= maxNameLength && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
+// validTimeZone leaves out Local, which Go accepts and browsers don't know.
+func validTimeZone(name string) bool {
+	_, err := time.LoadLocation(name)
+	return err == nil && name != "Local"
+}
+
 func checkRate(perMinute int32) error {
 	if perMinute < 0 || perMinute > maxAdmitRate {
 		return invalid("The admission rate has to be between 0 and %d per minute.", maxAdmitRate)
@@ -151,11 +191,14 @@ func (s *Service) Create(ctx context.Context, n New) (e Event, created bool, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		titleID, err := q.TitleByName(ctx, store.TitleByNameParams{Name: n.Name, Category: n.Category})
+		titleID, err := q.TitleByName(ctx, store.TitleByNameParams{
+			Name: n.Name, Category: n.Category, Description: n.Description,
+			Languages: n.Languages, DurationMinutes: n.DurationMinutes, MinAge: n.MinAge,
+		})
 		if err != nil {
 			return err
 		}
-		venueID, err := q.VenueByName(ctx, store.VenueByNameParams{Name: n.Venue, City: n.City})
+		venueID, err := q.VenueByName(ctx, store.VenueByNameParams{Name: n.Venue, City: n.City, Address: n.Address, TimeZone: n.TimeZone})
 		if err != nil {
 			return err
 		}

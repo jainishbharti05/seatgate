@@ -96,6 +96,42 @@ func TestEventsOfOneTitleShareItAndItsVenues(t *testing.T) {
 	require.Equal(t, 2, testdb.QueryOne[int](t, pool, `SELECT count(*) FROM venues`))
 }
 
+func TestDetailsDescribeOnlyNewTitlesAndVenues(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	events := event.NewService(pool)
+	p, minutes := plan(), int32(95)
+	p.Description, p.Languages, p.DurationMinutes, p.MinAge = " A play. ", []string{"English", " Hindi "}, &minutes, 12
+	p.Address, p.TimeZone = "1 Long Road", "Europe/Berlin"
+	first, _, err := events.Create(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, "Europe/Berlin", first.TimeZone)
+	require.Equal(t, "theatre", first.Category)
+
+	again := plan()
+	again.Description, again.Address, again.TimeZone = "Other words", "Other road", "Asia/Tokyo"
+	second, _, err := events.Create(t.Context(), again)
+	require.NoError(t, err)
+	require.Equal(t, "Europe/Berlin", second.TimeZone)
+	require.Equal(t, "A play. English,Hindi 95 12", testdb.QueryOne[string](t, pool,
+		`SELECT concat_ws(' ', description, array_to_string(languages, ','), duration_minutes, min_age) FROM titles`))
+	require.Equal(t, "1 Long Road", testdb.QueryOne[string](t, pool, `SELECT address FROM venues`))
+
+	for want, change := range map[string]func(*event.New){
+		"time zone": func(p *event.New) { p.TimeZone = "Mars/Base" },
+		"Kolkata":   func(p *event.New) { p.TimeZone = "Local" },
+		"length":    func(p *event.New) { p.DurationMinutes = new(int32(0)) },
+		"age":       func(p *event.New) { p.MinAge = 22 },
+		"languages": func(p *event.New) { p.Languages = []string{" "} },
+		"address":   func(p *event.New) { p.Address = strings.Repeat("a", 201) },
+	} {
+		p := plan()
+		change(&p)
+		_, _, err := events.Create(t.Context(), p)
+		require.ErrorAs(t, err, new(event.InvalidError))
+		require.ErrorContains(t, err, want)
+	}
+}
+
 func TestCreatingTheSameEventAtTheSameTimeMakesOne(t *testing.T) {
 	events := event.NewService(testdb.Pool(t))
 	p := plan()

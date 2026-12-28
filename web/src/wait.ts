@@ -1,12 +1,13 @@
 // The waiting page. It is one small file without React that never asks for the
 // seat map, because thousands of people can have it open. Its only request to
 // the api is the one for the place in line.
-import "@fontsource-variable/archivo/standard.css";
+import "@fontsource-variable/familjen-grotesk/wght.css";
 import "./styles.css";
 import { forgetTicket, waitForAdmission, type Place } from "./admission";
 import { api, ApiError, serverNow } from "./api";
 import { eventPath, forgetErrand, readErrand, saveErrand } from "./errand";
 import { count, dateTime } from "./format";
+import { currentTheme, onThemeChange, switchTheme } from "./theme";
 
 const eventId = location.pathname.split("/")[2] ?? "";
 const errand = readErrand(eventId);
@@ -58,7 +59,14 @@ leave.addEventListener("click", async () => {
   goToEvent();
 });
 
+const theme = document.getElementById("theme")!;
+const nameTheme = () => { theme.textContent = currentTheme() === "dark" ? "Light mode" : "Dark mode"; };
+theme.addEventListener("click", switchTheme);
+onThemeChange(nameTheme);
+nameTheme();
+
 if (errand) {
+  document.querySelector("main")!.classList.add(`paper-${errand.category}`);
   show("event", errand.eventName);
   if (errand.seatIds.length > 0) {
     show("seats", `We hold the ${count(errand.seatIds.length, "seat")} you chose as soon as it's your turn, unless someone else takes them first.`);

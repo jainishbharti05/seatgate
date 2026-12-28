@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#dbe5de" />
+    <meta name="theme-color" content="#ffffff" />
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem("seatgate-theme") ?? ""; } catch {}</script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <title>Waiting room | SeatGate</title>
     <script type="module" src="/src/wait.ts"></script>
@@ -11,15 +12,22 @@
   <body>
     <header class="bar">
       <a class="wordmark" href="/">SeatGate</a>
+      <button type="button" class="link" id="theme">Dark mode</button>
     </header>
-    <main class="waiting">
-      <p id="event" hidden></p>
-      <h1 id="title" aria-live="polite">Joining the line…</h1>
-      <p id="wait" aria-live="polite" hidden></p>
-      <p id="behind" hidden></p>
-      <p id="seats" hidden></p>
-      <p id="keep-open">Keep this page open. It moves on by itself.</p>
-      <button type="button" id="leave" class="action secondary">Leave the line</button>
+    <main class="page waiting">
+      <div class="ticket pass">
+        <div class="ticket-main">
+          <p id="event" hidden></p>
+          <h1 id="title" aria-live="polite">Joining the line…</h1>
+          <p id="wait" aria-live="polite" hidden></p>
+          <p id="behind" hidden></p>
+          <p id="seats" hidden></p>
+        </div>
+        <div class="ticket-end">
+          <p id="keep-open">Keep this page open. It moves on by itself.</p>
+          <button type="button" id="leave" class="link">Leave the line</button>
+        </div>
+      </div>
     </main>
   </body>
 </html>

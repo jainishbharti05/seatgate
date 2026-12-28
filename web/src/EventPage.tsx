@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
-import { serverNow, type Checkout, type Hold, type Section } from "./api";
-import { count, countdown, dateTime, money } from "./format";
+import { serverNow, type Checkout, type Event, type Hold, type Section } from "./api";
+import { Artwork } from "./artwork";
+import { Bar } from "./Bar";
+import { count, countdown, dayAndTime, money } from "./format";
+import { isOnSale } from "./listing";
 import { SeatMap } from "./SeatMap";
 import { useBooking } from "./useBooking";
 
@@ -21,23 +24,30 @@ export function EventPage({ eventId }: { eventId: string }) {
     if (event) document.title = `${event.name} | SeatGate`;
   }, [event]);
 
+  const paid = hold && (hold.status === "booked" || booking.authorized) ? hold : undefined;
+
   return (
     <>
-      <header className="bar">
-        <a className="wordmark" href="/">SeatGate</a>
+      <Bar>
         {user && (
           <p className="account">
             {user.email} <button type="button" className="link" onClick={signOut}>Sign out</button>
           </p>
         )}
-      </header>
-      {loadError && <p className="load-error" role="alert">{loadError}</p>}
-      {event && seatMap && (
-        <main className="event">
+      </Bar>
+      {loadError && <main className="page"><p role="alert">{loadError} <a href="/">See what is on</a></p></main>}
+      {event && seatMap && paid && (
+        <main className={`page paper-${event.category}`}>
+          <BookedTicket event={event} hold={paid} sections={seatMap.sections} onBuyMore={booking.buyMore} />
+          <p className="notice" role="status">{notice}</p>
+        </main>
+      )}
+      {event && seatMap && !paid && (
+        <main className={`page event paper-${event.category}`}>
           <div className="event-title">
             <h1>{event.name}</h1>
             <p>
-              {event.venue}, {event.city}, {dateTime(event.starts_at)}.{" "}
+              {event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}.{" "}
               <a href={`/titles/${event.title_id}`}>Other times</a>
             </p>
           </div>
@@ -48,10 +58,8 @@ export function EventPage({ eventId }: { eventId: string }) {
             canChoose={!hold && !busy}
             onToggle={toggle}
           />
-          <aside className="ticket" aria-label="Your seats">
-            {hold?.status === "booked" || (hold && booking.authorized) ? (
-              <BookedSeats hold={hold} sections={seatMap.sections} onBuyMore={booking.buyMore} />
-            ) : hold ? (
+          <aside className="side" aria-label="Your seats">
+            {hold ? (
               <HeldSeats
                 hold={hold}
                 checkout={booking.checkout}
@@ -65,7 +73,7 @@ export function EventPage({ eventId }: { eventId: string }) {
               <ChosenSeats
                 sections={seatMap.sections}
                 selected={selected}
-                maxSeats={event.max_seats_per_hold}
+                event={event}
                 signedIn={user !== undefined}
                 busy={busy}
                 onHold={holdSeats}
@@ -109,19 +117,41 @@ function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRele
   );
 }
 
-function BookedSeats({ hold, sections, onBuyMore }: { hold: Hold; sections: Section[]; onBuyMore: () => void }) {
+/** The whole ticket. Its stub is torn off once the seats are paid. */
+function BookedTicket({ event, hold, sections, onBuyMore }: {
+  event: Event;
+  hold: Hold;
+  sections: Section[];
+  onBuyMore: () => void;
+}) {
   const confirmed = hold.booking?.status === "confirmed";
   return (
     <>
-      <h2>{confirmed ? "Booked. See you there!" : "Confirming your booking…"}</h2>
-      <p>
-        {confirmed
-          ? `${count(hold.seat_ids.length, "seat")} paid. Your booking number is ${hold.booking!.id.slice(0, 8)}.`
-          : "Your card was accepted. This normally takes a few seconds, and sometimes up to a minute."}
-      </p>
-      <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+      <h1>{confirmed ? "Booked. See you there!" : "Confirming your booking…"}</h1>
+      <div className={confirmed ? "ticket pass torn" : "ticket pass"}>
+        <div className="ticket-main">
+          <Artwork of={event} />
+          <h2>{event.name}</h2>
+          <p>{event.venue}, {event.city}<br />{dayAndTime(event.starts_at, event.time_zone)}</p>
+          <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+        </div>
+        <div className="ticket-end">
+          {confirmed ? (
+            <>
+              <p>Booking</p>
+              <p className="big">{hold.booking!.id.slice(0, 8)}</p>
+              <p>{count(hold.seat_ids.length, "seat")} paid.</p>
+            </>
+          ) : (
+            <p>Your card was accepted. This normally takes a few seconds, and sometimes up to a minute.</p>
+          )}
+        </div>
+      </div>
       {confirmed && (
-        <button type="button" className="action secondary" onClick={onBuyMore}>Buy more seats</button>
+        <p className="after">
+          <button type="button" className="link" onClick={onBuyMore}>Buy more seats</button>
+          <a href="/">See what else is on</a>
+        </p>
       )}
     </>
   );
@@ -141,10 +171,10 @@ function Countdown({ until }: { until: string }) {
   );
 }
 
-function ChosenSeats({ sections, selected, maxSeats, signedIn, busy, onHold }: {
+function ChosenSeats({ sections, selected, event, signedIn, busy, onHold }: {
   sections: Section[];
   selected: ReadonlySet<number>;
-  maxSeats: number;
+  event: Event;
   signedIn: boolean;
   busy: boolean;
   onHold: (email?: string) => void;
@@ -161,7 +191,11 @@ function ChosenSeats({ sections, selected, maxSeats, signedIn, busy, onHold }: {
     return (
       <>
         <h2>Choose your seats</h2>
-        <p>Pick up to {maxSeats} on the map. Grey seats are taken. Nobody else can take them while you hold them.</p>
+        {isOnSale(event, serverNow()) ? (
+          <p>Pick up to {event.max_seats_per_hold} on the map. Dark seats are taken. Nobody else can take yours while you hold them.</p>
+        ) : (
+          <p>The sale opens {dayAndTime(event.sale_starts_at, event.time_zone)}. Until then you can look around.</p>
+        )}
       </>
     );
   }
@@ -169,7 +203,7 @@ function ChosenSeats({ sections, selected, maxSeats, signedIn, busy, onHold }: {
     <form onSubmit={submit}>
       <h2>{count(selected.size, "seat")} chosen</h2>
       <SeatList sections={sections} seatIds={selected} totalCents={total} />
-      {selected.size === maxSeats && <p>That is the most one person can hold.</p>}
+      {selected.size === event.max_seats_per_hold && <p>That is the most one person can hold.</p>}
       {!signedIn && (
         <label className="field">
           Your email

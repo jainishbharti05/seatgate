@@ -86,7 +86,7 @@ cd seatgate
 make up seed
 ```
 
-`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email. Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat turn grey.
+`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email. Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat go dark.
 
 - **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. The password is public because everything here is reachable only from your own machine.
 - **Dashboard, alerts and traces:** `make up OBSERVE=1` adds [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090/alerts) and [Jaeger](http://localhost:16686).

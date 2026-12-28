@@ -107,6 +107,7 @@ type Title struct {
 	DurationMinutes *int32
 	MinAge          int32
 	CreatedAt       time.Time
+	Artwork         string
 }
 
 type User struct {
@@ -121,6 +122,7 @@ type Venue struct {
 	City      string
 	Address   string
 	CreatedAt time.Time
+	TimeZone  string
 }
 
 type WebhookEvent struct {
