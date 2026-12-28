@@ -197,5 +197,7 @@ WITH plan (title, venue, percents) AS (
 ), new_bookings AS (
     INSERT INTO bookings (id, hold_id, event_id, user_id, status, total_cents)
     SELECT booking_id, hold_id, event_id, user_id, 'confirmed', total_cents FROM sales
+), new_tickets AS (
+    INSERT INTO tickets (booking_id, seat_id) SELECT booking_id, unnest(seat_ids) FROM sales
 )
 INSERT INTO booking_seats (seat_id, booking_id) SELECT unnest(seat_ids), booking_id FROM sales;

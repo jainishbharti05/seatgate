@@ -42,7 +42,7 @@ WHERE e.id IN (
     LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING e.id, e.recipient, e.subject, e.body_text, e.body_html, e.attempts
+RETURNING e.id, e.recipient, e.subject, e.body_text, e.body_html, e.images, e.attempts
 `
 
 type LeaseEmailsRow struct {
@@ -51,6 +51,7 @@ type LeaseEmailsRow struct {
 	Subject   string
 	BodyText  string
 	BodyHtml  string
+	Images    []byte
 	Attempts  int32
 }
 
@@ -71,6 +72,7 @@ func (q *Queries) LeaseEmails(ctx context.Context, batchSize int32) ([]LeaseEmai
 			&i.Subject,
 			&i.BodyText,
 			&i.BodyHtml,
+			&i.Images,
 			&i.Attempts,
 		); err != nil {
 			return nil, err
@@ -84,8 +86,8 @@ func (q *Queries) LeaseEmails(ctx context.Context, batchSize int32) ([]LeaseEmai
 }
 
 const queueEmail = `-- name: QueueEmail :exec
-INSERT INTO emails (recipient, subject, body_text, body_html, expires_at)
-VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+INSERT INTO emails (recipient, subject, body_text, body_html, images, expires_at)
+VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
 `
 
 type QueueEmailParams struct {
@@ -93,6 +95,7 @@ type QueueEmailParams struct {
 	Subject      string
 	BodyText     string
 	BodyHtml     string
+	Images       []byte
 	ValidSeconds float64
 }
 
@@ -102,6 +105,7 @@ func (q *Queries) QueueEmail(ctx context.Context, arg QueueEmailParams) error {
 		arg.Subject,
 		arg.BodyText,
 		arg.BodyHtml,
+		arg.Images,
 		arg.ValidSeconds,
 	)
 	return err

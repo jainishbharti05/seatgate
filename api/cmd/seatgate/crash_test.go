@@ -71,6 +71,7 @@ func newTheatre(t *testing.T, webhooksLost float64) *theatre {
 		"DATABASE_URL="+th.pool.Config().ConnString(),
 		"STRIPE_SECRET_KEY=sk_test_fake", "STRIPE_API_BASE="+server.URL, "STRIPE_WEBHOOK_SECRET="+crashSecret,
 		"SESSION_KEY=a key that only the crash tests use", "INSECURE_COOKIES=true", "SKIP_SIGN_IN_CODE=true",
+		"TICKET_KEY=a key that only the crash tests use", "PUBLIC_URL=http://localhost:8080",
 		// Nobody listens there. Buying must work without Redis.
 		"TOKEN_KEY="+crashTokenKey, "REDIS_URL=redis://127.0.0.1:1",
 	)
@@ -333,6 +334,8 @@ func (th *theatre) requireSoldOnce(purchases ...purchase) {
 		}
 	}
 	require.Equal(th.t, len(purchases), paid, "captures")
+	// This worker has no mail server, so every email is still there.
+	require.Equal(th.t, len(purchases), testdb.QueryOne[int](th.t, th.pool, `SELECT count(*) FROM emails`))
 	testdb.RequireCleanAudits(th.t, th.pool)
 }
 

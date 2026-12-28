@@ -12,55 +12,107 @@ import (
 	"uuid"
 )
 
-const getBooking = `-- name: GetBooking :many
-SELECT b.id, b.event_id, b.status, b.total_cents, b.created_at,
-       s.id AS seat_id, sec.name AS section_name, s.row_label, s.seat_number
+const bookingBuyer = `-- name: BookingBuyer :one
+SELECT u.id, u.email FROM bookings b JOIN users u ON u.id = b.user_id WHERE b.id = $1
+`
+
+type BookingBuyerRow struct {
+	ID    uuid.UUID
+	Email string
+}
+
+func (q *Queries) BookingBuyer(ctx context.Context, bookingID uuid.UUID) (BookingBuyerRow, error) {
+	row := q.db.QueryRow(ctx, bookingBuyer, bookingID)
+	var i BookingBuyerRow
+	err := row.Scan(&i.ID, &i.Email)
+	return i, err
+}
+
+const userBookings = `-- name: UserBookings :many
+SELECT b.id, b.status, b.total_cents, b.created_at,
+       e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone,
+       s.id AS seat_id, sec.name AS section_name, s.row_label, s.seat_number, k.id AS ticket_id
 FROM bookings b
+JOIN events e ON e.id = b.event_id
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
 JOIN seat_claims c ON c.hold_id = b.hold_id
 JOIN seats s ON s.id = c.seat_id
 JOIN sections sec ON sec.id = s.section_id
-WHERE b.id = $1 AND b.user_id = $2
-ORDER BY sec.position, sec.id, length(s.row_label), s.row_label, s.seat_number
+LEFT JOIN tickets k ON k.booking_id = b.id AND k.seat_id = s.id
+WHERE b.user_id = $1 AND ($2::uuid IS NULL OR b.id = $2)
+ORDER BY b.created_at DESC, b.id, sec.position, sec.id, length(s.row_label), s.row_label, s.seat_number
 `
 
-type GetBookingParams struct {
-	BookingID uuid.UUID
+type UserBookingsParams struct {
 	UserID    uuid.UUID
+	BookingID *uuid.UUID
 }
 
-type GetBookingRow struct {
+type UserBookingsRow struct {
 	ID          uuid.UUID
-	EventID     uuid.UUID
 	Status      string
 	TotalCents  int64
 	CreatedAt   time.Time
+	Event       Event
+	Name        string
+	Category    string
+	Artwork     string
+	TmdbID      *int32
+	PosterKey   string
+	Venue       string
+	City        string
+	TimeZone    string
 	SeatID      int64
 	SectionName string
 	RowLabel    string
 	SeatNumber  int32
+	TicketID    *int64
 }
 
-// One row per seat. The seats come from the hold, because a booking that could
-// not be paid gives its seats back and still has to say which they were.
-func (q *Queries) GetBooking(ctx context.Context, arg GetBookingParams) ([]GetBookingRow, error) {
-	rows, err := q.db.Query(ctx, getBooking, arg.BookingID, arg.UserID)
+// What someone has bought, or only one booking if there is an id. The newest
+// comes first. There is one row per seat. The seats come from the hold, because a
+// booking that could not be paid gives its seats back and still has to say which
+// they were. It also has no tickets, and neither has one that is not paid yet.
+func (q *Queries) UserBookings(ctx context.Context, arg UserBookingsParams) ([]UserBookingsRow, error) {
+	rows, err := q.db.Query(ctx, userBookings, arg.UserID, arg.BookingID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []GetBookingRow
+	var items []UserBookingsRow
 	for rows.Next() {
-		var i GetBookingRow
+		var i UserBookingsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.EventID,
 			&i.Status,
 			&i.TotalCents,
 			&i.CreatedAt,
+			&i.Event.ID,
+			&i.Event.StartsAt,
+			&i.Event.LobbyOpensAt,
+			&i.Event.SaleStartsAt,
+			&i.Event.Currency,
+			&i.Event.AdmitPerMinute,
+			&i.Event.HoldSeconds,
+			&i.Event.PaymentSeconds,
+			&i.Event.MaxSeatsPerHold,
+			&i.Event.CreatedAt,
+			&i.Event.TitleID,
+			&i.Event.VenueID,
+			&i.Name,
+			&i.Category,
+			&i.Artwork,
+			&i.TmdbID,
+			&i.PosterKey,
+			&i.Venue,
+			&i.City,
+			&i.TimeZone,
 			&i.SeatID,
 			&i.SectionName,
 			&i.RowLabel,
 			&i.SeatNumber,
+			&i.TicketID,
 		); err != nil {
 			return nil, err
 		}

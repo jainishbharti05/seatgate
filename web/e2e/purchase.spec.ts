@@ -1,25 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { booked, holdTwoSeats, payButton, soon } from "./buy";
 import { deleteEvents, newEvent } from "./database";
-import { signIn } from "./signIn";
 
 test.afterEach(deleteEvents);
 
 // Payments go to fakepay, so these prove that the page, nginx, the api, the
 // worker and the webhooks work together. Stripe's own form is tried by hand
 // after `make up-stripe`.
-
-async function holdTwoSeats(page: Page, eventId: string) {
-  await page.goto(`/events/${eventId}`);
-  await page.getByRole("button", { name: "Seat 1", exact: true }).click();
-  await page.getByRole("button", { name: "Seat 2", exact: true }).click();
-  await signIn(page);
-  await page.getByRole("button", { name: "Hold 2 seats" }).click();
-}
-
-const payButton = (page: Page) => page.getByRole("button", { name: "Pay $100.00" });
-const booked = (page: Page) => page.getByRole("heading", { name: "Booked. See you there!" });
-// Without a webhook, the worker asks after 15 seconds and then every 30.
-const soon = { timeout: 25_000 };
 
 test("a declined card, then a good one, and the seats are booked", async ({ page, browser }) => {
   const eventId = newEvent(300);

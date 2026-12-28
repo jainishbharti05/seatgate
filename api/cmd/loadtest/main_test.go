@@ -90,6 +90,7 @@ func buy(t *testing.T, pool *pgxpool.Pool, eventID uuid.UUID, seats []int64) (ho
 		INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
 		VALUES ($1, $2, $3, 'confirmed', $4) RETURNING id`, holdID, eventID, user, cents)
 	testdb.Exec(t, pool, `INSERT INTO booking_seats (seat_id, booking_id) SELECT unnest($2::bigint[]), $1`, bookingID, seats)
+	testdb.Exec(t, pool, `INSERT INTO tickets (booking_id, seat_id) SELECT $1, unnest($2::bigint[])`, bookingID, seats)
 	return holdID, cents
 }
 

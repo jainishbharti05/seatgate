@@ -3,6 +3,7 @@ package testdb
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"sync"
@@ -53,6 +54,24 @@ type Mail struct {
 	Subject   string
 	Text      string
 	HTML      string
+	Inline    []MailImage
+}
+
+// MailImage is a picture inside an email.
+type MailImage struct{ PartID, FileName, ContentType, ContentID string }
+
+// Picture returns the bytes of a picture in an email.
+func Picture(t *testing.T, m Mail, i MailImage) []byte {
+	t.Helper()
+	server, err := startMail()
+	require.NoError(t, err)
+	res, err := http.Get(server.api + "/api/v1/message/" + m.ID + "/part/" + i.PartID)
+	require.NoError(t, err)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	picture, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	return picture
 }
 
 // MailTo returns what has arrived for this address.

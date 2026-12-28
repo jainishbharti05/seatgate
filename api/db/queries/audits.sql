@@ -22,3 +22,14 @@ WHERE b.status IN ('pending_capture', 'confirmed')
 SELECT p.id, p.provider_ref
 FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id AND b.status = 'confirmed'
 WHERE p.status = 'captured' AND b.id IS NULL;
+
+-- name: AuditTicketMismatch :many
+-- A confirmed booking has one ticket for each of its seats, and no other has any.
+SELECT coalesce(bs.booking_id, t.booking_id)::uuid AS booking_id, coalesce(bs.seat_id, t.seat_id)::bigint AS seat_id
+FROM (
+    SELECT s.booking_id, s.seat_id
+    FROM booking_seats s JOIN bookings b ON b.id = s.booking_id
+    WHERE b.status = 'confirmed'
+) bs
+FULL JOIN tickets t ON t.booking_id = bs.booking_id AND t.seat_id = bs.seat_id
+WHERE bs.seat_id IS NULL OR t.id IS NULL;

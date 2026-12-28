@@ -100,12 +100,14 @@ locals {
       count  = 1
       port   = null
       containers = [local.migrate, {
-        name             = "worker"
-        image            = local.image.seatgate
-        command          = ["worker"]
-        dependsOn        = [{ containerName = "migrate", condition = "SUCCESS" }]
-        environment      = [for name, value in local.environment : { name = name, value = value }]
-        secrets          = [local.secret_from.DATABASE_URL]
+        name      = "worker"
+        image     = local.image.seatgate
+        command   = ["worker"]
+        dependsOn = [{ containerName = "migrate", condition = "SUCCESS" }]
+        environment = [for name, value in merge(local.environment, {
+          PUBLIC_URL = "http://${aws_lb.main.dns_name}" # for links in emails
+        }) : { name = name, value = value }]
+        secrets          = [local.secret_from.DATABASE_URL, local.secret_from.TICKET_KEY]
         logConfiguration = local.logs.worker
       }]
     }

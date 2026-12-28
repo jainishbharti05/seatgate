@@ -62,7 +62,14 @@ func (s *Service) auditDatabase(ctx context.Context) (problems int, err error) {
 	for _, row := range unbooked {
 		s.logger.ErrorContext(ctx, "audit: payment captured without a booking", "payment_id", row.ID, "provider_ref", row.ProviderRef)
 	}
-	return len(soldTwice) + len(drift) + len(mismatch) + len(unbooked), nil
+	tickets, err := s.queries.AuditTicketMismatch(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range tickets {
+		s.logger.ErrorContext(ctx, "audit: a paid seat has no ticket, or a ticket has no paid seat", "booking_id", row.BookingID, "seat_id", row.SeatID)
+	}
+	return len(soldTwice) + len(drift) + len(mismatch) + len(unbooked) + len(tickets), nil
 }
 
 func (s *Service) auditStripe(ctx context.Context) (problems int, err error) {

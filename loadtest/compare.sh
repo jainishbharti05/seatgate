@@ -42,7 +42,7 @@ run() { # one crowd: run normal|slow|restart
 $compose --profile load build --quiet
 for SEAT_OWNER in postgres redis-checked redis-unchecked; do
     $compose --profile load down --volumes --remove-orphans
-    $compose up --detach --wait --quiet-pull web worker redis fakepay
+    $compose up --detach --wait --quiet-pull web worker redis mailpit fakepay
     $compose run --rm --no-deps -T lockbench prepare
     for trouble in normal slow restart; do
         echo "$SEAT_OWNER, $trouble: $SHOPPERS shoppers want 500 seats"

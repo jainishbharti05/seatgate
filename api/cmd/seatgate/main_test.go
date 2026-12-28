@@ -47,12 +47,14 @@ func TestCommandsNameTheSettingsTheyMiss(t *testing.T) {
 		return map[string]string{"DATABASE_URL": "postgres://x"}[name]
 	}
 	err := run(t.Context(), []string{"api"}, getenv, io.Discard)
-	for _, name := range []string{"SESSION_KEY", "TOKEN_KEY", "REDIS_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"} {
+	for _, name := range []string{"SESSION_KEY", "TOKEN_KEY", "TICKET_KEY", "REDIS_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"} {
 		require.ErrorContains(t, err, name+" is required")
 	}
 	err = run(t.Context(), []string{"worker"}, getenv, io.Discard)
 	require.ErrorContains(t, err, "STRIPE_SECRET_KEY is required")
 	require.ErrorContains(t, err, "REDIS_URL is required")
+	require.ErrorContains(t, err, "TICKET_KEY is required")
+	require.ErrorContains(t, err, "PUBLIC_URL is required")
 	err = run(t.Context(), []string{"import-movies"}, getenv, io.Discard)
 	require.ErrorContains(t, err, "TMDB_READ_TOKEN is required")
 }
@@ -84,6 +86,7 @@ func TestWorkerExpiresHoldsAdmitsPeopleAndStopsWhenAsked(t *testing.T) {
 	getenv := func(name string) string {
 		return map[string]string{
 			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
+			"TICKET_KEY": "a key that only this test uses...", "PUBLIC_URL": "http://localhost:8080",
 		}[name]
 	}
 	go func() { stopped <- run(ctx, []string{"worker"}, getenv, io.Discard) }()
@@ -143,6 +146,7 @@ func TestTheLiveSeatMapOutlastsTheTimeoutsAndEndsOnShutdown(t *testing.T) {
 		return map[string]string{
 			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "HTTP_ADDR": addr,
 			"SESSION_KEY": "a key that only this test uses...", "TOKEN_KEY": "a key that only this test uses...",
+			"TICKET_KEY":        "a key that only this test uses...",
 			"STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_WEBHOOK_SECRET": "unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
 		}[name]
 	}
@@ -197,6 +201,7 @@ func TestTheAPIKeepsServingForAMomentWhenItStops(t *testing.T) {
 		return map[string]string{
 			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "HTTP_ADDR": addr,
 			"SESSION_KEY": "a key that only this test uses...", "TOKEN_KEY": "a key that only this test uses...",
+			"TICKET_KEY":        "a key that only this test uses...",
 			"STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_WEBHOOK_SECRET": "unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
 			"SHUTDOWN_DELAY": delay.String(),
 		}[name]

@@ -50,9 +50,11 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Sign-in codes:** Go tests refuse a wrong, old or used code, and the right one after five wrong attempts. 20 guesses at the same moment count as five attempts, 20 people with the right code sign in once, and 20 requests for one address send five emails. **Emails** go to a real mail server in a container. Four workers send each one once, and one that a worker was sending when it was killed still arrives. The browser tests read the codes from the mailbox at localhost:8025. They also reload the page between asking and typing, and lose the answer to asking.
 
+**Tickets:** the code on a ticket is read back from the QR code by another library. Every changed character makes a code invalid, and so does another key. A booking gets its tickets and one email when the money is taken, and none if the capture is refused. The crash tests also count tickets and emails, and one test upgrades a database with old bookings.
+
 **HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 
-**Browser:** `make test-browser` runs Playwright against the system that `make up` started, once at desktop and once at phone width. Only the admin tests skip the phone. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
+**Browser:** `make test-browser` runs Playwright against the system that `make up` started, once at desktop and once at phone width. Only the admin tests skip the phone. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Someone buys two seats, closes the browser, signs in again and finds both tickets, and the test reads the QR codes from pictures of the screen, in light and dark mode. Someone else who opens the link in the email doesn't see them. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
 
 **Admin:** `make test-browser` also creates an event in the admin page, puts 500 people in line and raises the rate. The line must shrink visibly faster within 5 seconds. Another test loses the answer to creating an event and expects one event.
 
@@ -86,7 +88,7 @@ Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest
 
 **Pass conditions**, checked by that program:
 
-- The four audit queries return zero rows.
+- The five audit queries return zero rows.
 - For every seat, the number of virtual users who were told "confirmed" is 0 or 1. This doesn't rely on the database constraint, so it is the real evidence.
 - The holds and seats that users were told are confirmed are the same as the bookings in Postgres, and the amounts are the same as the captures in `fakepay`.
 - No abandoned hold is still open 1 second past its expiry.

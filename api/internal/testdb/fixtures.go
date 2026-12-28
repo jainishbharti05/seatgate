@@ -71,6 +71,9 @@ func RequireCleanAudits(t *testing.T, pool *pgxpool.Pool) {
 	unbooked, err := q.AuditCapturedWithoutBooking(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, unbooked, "payments captured without a confirmed booking")
+	tickets, err := q.AuditTicketMismatch(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, tickets, "paid seats without a ticket, or tickets without a paid seat")
 }
 
 func QueryOne[T any](t *testing.T, pool *pgxpool.Pool, sql string, args ...any) T {

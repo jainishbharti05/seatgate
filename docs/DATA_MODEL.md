@@ -482,7 +482,9 @@ WHERE p.id IN (
 )
 RETURNING p.id, p.hold_id, p.provider_ref, p.amount_cents, p.status, p.attempts;
 
--- name: MarkCaptured :one
+-- name: MarkCaptured :many
+-- Returns the booking that is now confirmed, with a ticket for each of its seats.
+-- No row means that someone else was faster.
 WITH paid AS (
     UPDATE payments p SET status = 'captured', updated_at = now()
     WHERE p.id = @id AND p.status = 'capture_pending'
@@ -491,8 +493,11 @@ WITH paid AS (
     UPDATE bookings b SET status = 'confirmed'
     FROM paid WHERE b.hold_id = paid.hold_id AND b.status = 'pending_capture'
     RETURNING b.id
+), printed AS (
+    INSERT INTO tickets (booking_id, seat_id)
+    SELECT confirmed.id, bs.seat_id FROM confirmed JOIN booking_seats bs ON bs.booking_id = confirmed.id
 )
-SELECT count(*) FROM confirmed;
+SELECT id FROM confirmed;
 
 -- name: MarkCanceled :execrows
 UPDATE payments SET status = 'canceled', updated_at = now()
@@ -553,7 +558,7 @@ SELECT count(*) FROM released;
 
 ## The hourly audit
 
-It should never find anything. The worker runs the four [audit queries](#audit-queries) and then lists the PaymentIntents that Stripe created in the last 24 hours. For each one that was paid and not refunded, it looks up the payment.
+It should never find anything. The worker runs the five [audit queries](#audit-queries) and then lists the PaymentIntents that Stripe created in the last 24 hours. For each one that was paid and not refunded, it looks up the payment.
 
 ```sql
 -- name: PaymentOfIntent :one
@@ -607,7 +612,28 @@ UPDATE webhook_events SET processed_at = now() WHERE event_id = @event_id;
 These two tables came with migration `00006`. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) explains them.
 
 - `sign_in_codes` has one row per code that was asked for: its hash, the email address, the attempts and when it was used. The queries are in `api/db/queries/sign_in_codes.sql`. `TrySignInCode` counts the attempt and compares the hash in one `UPDATE`. The row lock makes guesses at the same moment wait for each other, so no more than five are ever compared. Rows are deleted after 2 hours.
-- `emails` has one row per email that is not sent yet. The worker leases rows as it does with webhooks and deletes each one after sending it.
+- `emails` has one row per email that is not sent yet, with the pictures in it. The worker leases rows as it does with webhooks and deletes each one after sending it.
+
+## Tickets
+
+Migration `00007` added this table. It also made tickets for bookings that were already confirmed. [ADR 0017](adr/0017-signed-ticket-codes.md) explains the code that people show at the entrance.
+
+```sql
+CREATE TABLE tickets (
+    id         bigint PRIMARY KEY DEFAULT ('x' || left(replace(gen_random_uuid()::text, '-', ''), 12))::bit(48)::bigint
+               CHECK (id BETWEEN 0 AND 281474976710655),
+    booking_id uuid NOT NULL REFERENCES bookings (id),
+    seat_id    bigint NOT NULL REFERENCES seats (id),
+    used_at    timestamptz, -- when it was scanned at the gate, NULL means not yet
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (booking_id, seat_id)
+);
+```
+
+- `MarkCaptured` adds the tickets in the statement that confirms the booking. So nobody has a ticket before their money was taken, and nobody who paid is without one.
+- The email with the tickets is stored in the same transaction. If that fails, the booking isn't confirmed either, and the worker tries again.
+- The signature is not in the table, because it is calculated from the id each time.
+- `bookings_user_idx` finds the orders of one person. `UserBookings` always filters by the signed-in user, so someone else's order is answered like one that doesn't exist.
 
 ## Seat map
 
@@ -653,6 +679,17 @@ WHERE b.status IN ('pending_capture', 'confirmed')
 SELECT p.id, p.provider_ref
 FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id AND b.status = 'confirmed'
 WHERE p.status = 'captured' AND b.id IS NULL;
+
+-- name: AuditTicketMismatch :many
+-- A confirmed booking has one ticket for each of its seats, and no other has any.
+SELECT coalesce(bs.booking_id, t.booking_id)::uuid AS booking_id, coalesce(bs.seat_id, t.seat_id)::bigint AS seat_id
+FROM (
+    SELECT s.booking_id, s.seat_id
+    FROM booking_seats s JOIN bookings b ON b.id = s.booking_id
+    WHERE b.status = 'confirmed'
+) bs
+FULL JOIN tickets t ON t.booking_id = bs.booking_id AND t.seat_id = bs.seat_id
+WHERE bs.seat_id IS NULL OR t.id IS NULL;
 ```
 
 The first query can never return a row while the primary key on `booking_seats` exists, so on its own it proves little. The load test also counts successful bookings from the client side, per seat, and compares the two. See [TESTING.md](TESTING.md).

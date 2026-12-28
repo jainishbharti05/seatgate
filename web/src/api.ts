@@ -95,6 +95,25 @@ export type Hold = {
   booking?: { id: string; status: "pending_capture" | "confirmed" | "capture_failed" };
 };
 
+export type OrderedSeat = {
+  id: number;
+  section: string;
+  row: string;
+  number: number;
+  /** Only in a single order, and only once it is confirmed. */
+  ticket?: { code: string; /** Rows of squares, "1" for black. */ qr: string[] };
+};
+
+/** What the API calls a booking. */
+export type Order = {
+  id: string;
+  status: "pending_capture" | "confirmed" | "capture_failed";
+  event: Event;
+  seats: OrderedSeat[];
+  total_cents: number;
+  created_at: string;
+};
+
 export type QueueStatus =
   | { status: "admitted"; admission_token: string; admission_expires_at: string }
   | {
@@ -260,6 +279,8 @@ export const api = {
   getHold: (holdId: string) => request<Hold>("GET", `/holds/${id(holdId)}`),
   checkout: (holdId: string, idempotencyKey: string) =>
     request<Checkout>("POST", `/holds/${id(holdId)}/checkout`, undefined, { "Idempotency-Key": idempotencyKey }),
+  listOrders: () => request<{ bookings: Order[] }>("GET", "/bookings").then((r) => r.bookings),
+  getOrder: (orderId: string) => request<Order>("GET", `/bookings/${id(orderId)}`),
   releaseHold: (holdId: string) => request<void>("DELETE", `/holds/${id(holdId)}`),
 
   checkAdmin: () => request<void>("GET", "/admin/session"),

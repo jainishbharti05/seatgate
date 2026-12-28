@@ -93,8 +93,7 @@ func (s *Service) finishCapture(ctx context.Context, p store.Payment) error {
 	}
 	switch pi.Status {
 	case intentPaid:
-		_, err := s.queries.MarkCaptured(ctx, p.ID)
-		return err
+		return s.confirm(ctx, p)
 	case intentCanceled:
 		return s.failCapture(ctx, p, pi)
 	case intentNeedsCard, intentNeedsConfirmation, intentNeedsAction:
@@ -106,6 +105,22 @@ func (s *Service) finishCapture(ctx context.Context, p store.Payment) error {
 	default:
 		return errors.Join(callErr, fmt.Errorf("not captured, the PaymentIntent is %s", pi.Status))
 	}
+}
+
+// confirm records that the money was taken and gives out the tickets.
+func (s *Service) confirm(ctx context.Context, p store.Payment) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		confirmed, err := q.MarkCaptured(ctx, p.ID)
+		if err != nil || len(confirmed) == 0 || s.OnConfirmed == nil {
+			return err
+		}
+		return s.OnConfirmed(ctx, q, confirmed[0])
+	})
+	if err != nil {
+		return fmt.Errorf("confirm booking: %w", err)
+	}
+	return nil
 }
 
 // failCapture gives the seats back, because the money can't be taken any more.

@@ -272,7 +272,7 @@ func (q *Queries) MarkCanceled(ctx context.Context, id uuid.UUID) (int64, error)
 	return result.RowsAffected(), nil
 }
 
-const markCaptured = `-- name: MarkCaptured :one
+const markCaptured = `-- name: MarkCaptured :many
 WITH paid AS (
     UPDATE payments p SET status = 'captured', updated_at = now()
     WHERE p.id = $1 AND p.status = 'capture_pending'
@@ -281,15 +281,33 @@ WITH paid AS (
     UPDATE bookings b SET status = 'confirmed'
     FROM paid WHERE b.hold_id = paid.hold_id AND b.status = 'pending_capture'
     RETURNING b.id
+), printed AS (
+    INSERT INTO tickets (booking_id, seat_id)
+    SELECT confirmed.id, bs.seat_id FROM confirmed JOIN booking_seats bs ON bs.booking_id = confirmed.id
 )
-SELECT count(*) FROM confirmed
+SELECT id FROM confirmed
 `
 
-func (q *Queries) MarkCaptured(ctx context.Context, id uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, markCaptured, id)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+// Returns the booking that is now confirmed, with a ticket for each of its seats.
+// No row means that someone else was faster.
+func (q *Queries) MarkCaptured(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, markCaptured, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markRefundPending = `-- name: MarkRefundPending :execrows

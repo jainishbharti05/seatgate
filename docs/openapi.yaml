@@ -394,16 +394,36 @@ paths:
           description: "`payment_provider_error`. The hold is safe. Repeat with the same key."
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503": {$ref: "#/components/responses/Unavailable"}
+  /api/bookings:
+    get:
+      tags: [booking]
+      operationId: listBookings
+      summary: All my bookings, newest first
+      description: Also those that could not be paid. The tickets are left out.
+      responses:
+        "200":
+          description: The bookings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookings]
+                properties:
+                  bookings: {type: array, items: {$ref: "#/components/schemas/Booking"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/bookings/{booking_id}:
     parameters:
       - {name: booking_id, in: path, required: true, schema: {type: string, format: uuid}}
     get:
       tags: [booking]
       operationId: getBooking
-      summary: One of my bookings
+      summary: One of my bookings, with its tickets
       responses:
         "200":
-          description: The booking
+          description: The booking. No cache may keep it, because it has the ticket codes.
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
           content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -790,10 +810,10 @@ components:
         expires_at: {type: string, format: date-time, description: The extended hold expiry}
     Booking:
       type: object
-      required: [id, event_id, status, seats, total_cents, currency, created_at]
+      required: [id, event, status, seats, total_cents, currency, created_at]
       properties:
         id: {type: string, format: uuid}
-        event_id: {type: string, format: uuid}
+        event: {$ref: "#/components/schemas/Event"}
         status: {$ref: "#/components/schemas/BookingStatus"}
         seats:
           type: array
@@ -805,6 +825,19 @@ components:
               section: {type: string}
               row: {type: string}
               number: {type: integer}
+              ticket:
+                type: object
+                description: Only when reading one booking, and only once it is confirmed
+                required: [code, qr]
+                properties:
+                  code:
+                    type: string
+                    pattern: "^[0-9A-HJKMNP-TV-Z]{16}$"
+                    description: The id of the ticket and a signature. Whoever shows it first gets in.
+                  qr:
+                    type: array
+                    description: The code as a QR code, from top to bottom. 1 is black. It needs a white edge of 4 squares.
+                    items: {type: string, pattern: "^[01]+$"}
         total_cents: {type: integer, format: int64}
         currency: {type: string, const: usd}
         created_at: {type: string, format: date-time}

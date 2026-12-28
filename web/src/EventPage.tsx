@@ -40,7 +40,7 @@ export function EventPage({ eventId }: { eventId: string }) {
       {loadError && <main className="page"><p role="alert">{loadError} <a href="/">See what is on</a></p></main>}
       {event && seatMap && paid && (
         <main className={`page paper-${event.category}`}>
-          <BookedTicket event={event} hold={paid} sections={seatMap.sections} onBuyMore={booking.buyMore} />
+          <BookedTicket event={event} hold={paid} sections={seatMap.sections} email={user?.email} onBuyMore={booking.buyMore} />
           <p className="notice" role="status">{notice}</p>
           {event.tmdb_id !== null && <TmdbCredit filmId={event.tmdb_id} />}
         </main>
@@ -122,10 +122,11 @@ function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRele
 }
 
 /** The whole ticket. Its stub is torn off once the seats are paid. */
-function BookedTicket({ event, hold, sections, onBuyMore }: {
+function BookedTicket({ event, hold, sections, email, onBuyMore }: {
   event: Event;
   hold: Hold;
   sections: Section[];
+  email: string | undefined;
   onBuyMore: () => void;
 }) {
   const confirmed = hold.booking?.status === "confirmed";
@@ -145,12 +146,14 @@ function BookedTicket({ event, hold, sections, onBuyMore }: {
               <p>Booking</p>
               <p className="big">{hold.booking!.id.slice(0, 8)}</p>
               <p>{count(hold.seat_ids.length, "seat")} paid.</p>
+              <a className="action" href={`/orders/${hold.booking!.id}`}>Show your tickets</a>
             </>
           ) : (
             <p>Your card was accepted. This normally takes a few seconds, and sometimes up to a minute.</p>
           )}
         </div>
       </div>
+      {confirmed && email && <p className="lead sent">The tickets are also on their way to {email}.</p>}
       {confirmed && (
         <p className="after">
           <button type="button" className="link" onClick={onBuyMore}>Buy more seats</button>

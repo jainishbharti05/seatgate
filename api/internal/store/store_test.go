@@ -112,3 +112,48 @@ func TestFilmsWithOneNameSurviveUndoingTheImport(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT string_agg(name, ', ' ORDER BY name) FROM titles`).Scan(&names))
 	require.Equal(t, "Night Swim, Night Swim (TMDB 1), Night Swim (TMDB 2)", names)
 }
+
+// Seats that were sold before tickets existed get theirs, but not seats whose
+// payment isn't finished.
+func TestOldBookingsGetTickets(t *testing.T) {
+	conn, err := sql.Open("pgx", testdb.EmptyDatabase(t))
+	require.NoError(t, err)
+	defer conn.Close()
+	files, err := fs.Sub(db.Migrations, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, conn, files)
+	require.NoError(t, err)
+	_, err = provider.UpTo(t.Context(), 6)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
+		WITH title AS (INSERT INTO titles (name, category) VALUES ('Hamlet', 'theatre') RETURNING id),
+		venue AS (INSERT INTO venues (name, city) VALUES ('Old Mill', 'Mumbai') RETURNING id),
+		event AS (
+			INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+			SELECT title.id, venue.id, now() + interval '1 day', now(), now(), 100 FROM title, venue RETURNING id
+		),
+		section AS (INSERT INTO sections (event_id, name, price_cents, position) SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id),
+		seat AS (
+			INSERT INTO seats (event_id, section_id, row_label, seat_number)
+			SELECT event_id, id, 'A', n FROM section, generate_series(1, 3) n RETURNING id, seat_number
+		),
+		buyer AS (INSERT INTO users (email) VALUES ('a@example.com') RETURNING id),
+		hold AS (
+			INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
+			SELECT event.id, buyer.id, 'booked', 5000, now() FROM event, buyer, generate_series(1, 2) RETURNING *
+		),
+		booking AS (
+			INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
+			SELECT id, event_id, user_id, (ARRAY['confirmed', 'pending_capture'])[row_number() OVER ()], 5000 FROM hold RETURNING id, status
+		)
+		INSERT INTO booking_seats (seat_id, booking_id)
+		SELECT seat.id, booking.id FROM seat JOIN booking ON (seat.seat_number <= 2) = (booking.status = 'confirmed')`)
+	require.NoError(t, err)
+
+	_, err = provider.UpTo(t.Context(), 7)
+	require.NoError(t, err)
+	var numbers string
+	require.NoError(t, conn.QueryRowContext(t.Context(), `
+		SELECT string_agg(s.seat_number::text, ' ' ORDER BY s.seat_number) FROM tickets t JOIN seats s ON s.id = t.seat_id`).Scan(&numbers))
+	require.Equal(t, "1 2", numbers)
+}

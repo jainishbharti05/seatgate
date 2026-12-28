@@ -13,6 +13,8 @@ x-seatgate: &seatgate
     STRIPE_API_BASE: http://fakepay:8090
     STRIPE_SECRET_KEY: sk_test_local
     STRIPE_WEBHOOK_SECRET: &webhook-secret local-development-only
+    # Signs the codes on tickets. The api and the worker need the same one.
+    TICKET_KEY: ${TICKET_KEY:-local development only, not a secret either}
 
 services:
   postgres:
@@ -107,6 +109,7 @@ services:
     environment:
       <<: *environment
       SMTP_ADDR: mailpit:1025
+      PUBLIC_URL: http://localhost:8080 # for links in emails
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}

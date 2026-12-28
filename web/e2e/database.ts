@@ -80,8 +80,11 @@ export function sellSeat(eventId: string, seat: number) {
     ), booking AS (
       INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
       SELECT id, event_id, user_id, 'confirmed', total_cents FROM hold RETURNING id
+    ), sold AS (
+      INSERT INTO booking_seats (seat_id, booking_id)
+      SELECT seats.id, booking.id FROM seats, booking WHERE event_id = '${eventId}' AND seat_number = ${seat}
     )
-    INSERT INTO booking_seats (seat_id, booking_id)
+    INSERT INTO tickets (seat_id, booking_id)
     SELECT seats.id, booking.id FROM seats, booking WHERE event_id = '${eventId}' AND seat_number = ${seat}`);
 }
 
@@ -104,6 +107,7 @@ export function deleteEvents() {
   for (const id of events.splice(0)) {
     const [title, venue] = sql(`SELECT title_id || ' ' || venue_id FROM events WHERE id = '${id}'`).split(" ");
     sql(`
+      DELETE FROM tickets WHERE seat_id IN (SELECT id FROM seats WHERE event_id = '${id}');
       DELETE FROM booking_seats WHERE seat_id IN (SELECT id FROM seats WHERE event_id = '${id}');
       DELETE FROM bookings WHERE event_id = '${id}';
       DELETE FROM payments WHERE hold_id IN (SELECT id FROM holds WHERE event_id = '${id}');

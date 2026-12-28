@@ -158,6 +158,7 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 ## Security basics
 
 - Shoppers sign in with a 6-digit code by email. It works once, for 10 minutes and 5 attempts, and only its hash is kept. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) has the details and the limits.
+- A ticket's code is a random number and a signature, without personal data. Only the buyer can load it from the api, and the answer may not be stored by caches. [ADR 0017](adr/0017-signed-ticket-codes.md) has the details and the limits.
 - Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Only Docker Compose turns `Secure` off, because localhost has no HTTPS. Changing requests also go through Go's `http.CrossOriginProtection`.
 - Card details go from the browser to Stripe and never reach our server.
 - Webhook signatures are checked against the raw body. Requests larger than 64 KB are rejected.

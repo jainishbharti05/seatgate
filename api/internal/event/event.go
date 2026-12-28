@@ -79,7 +79,7 @@ func (s *Service) List(ctx context.Context) ([]Event, error) {
 	}
 	events := make([]Event, len(rows))
 	for i, row := range rows {
-		events[i] = fromRow(store.GetEventRow(row))
+		events[i] = FromRow(store.GetEventRow(row))
 	}
 	return events, nil
 }
@@ -93,11 +93,12 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Event, error) {
 	if err != nil {
 		return Event{}, fmt.Errorf("read event: %w", err)
 	}
-	return fromRow(row), nil
+	return FromRow(row), nil
 }
 
-// fromRow also takes the rows of ListEvents, which have the same fields.
-func fromRow(row store.GetEventRow) Event {
+// FromRow also takes the rows of ListEvents, which have the same fields. Package
+// booking uses it for the event of a booking.
+func FromRow(row store.GetEventRow) Event {
 	e := row.Event
 	return Event{
 		ID:              e.ID,

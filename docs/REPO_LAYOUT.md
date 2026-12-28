@@ -30,7 +30,8 @@ seatgate/
       movies/             copies films from TMDB and invents showtimes for them
       event/              events (one showtime each), sections, seats, admission rate, sales numbers
       hold/               create, release and expire holds
-      booking/            reads what someone has bought
+      booking/            reads what someone has bought, and writes the email with the tickets
+      ticket/             the signed code on a ticket, as text and as a QR code
       payment/            checkout, confirm, capture, cancel, webhook inbox, audit
       waitroom/           Lua scripts, tickets, admission tokens
       seatmap/            snapshot loop and server-sent events
@@ -81,8 +82,10 @@ REDIS_URL=redis://localhost:6379/0
 # Each: openssl rand -base64 32
 SESSION_KEY=
 TOKEN_KEY=
+TICKET_KEY=
 
 SMTP_ADDR=localhost:1025
+PUBLIC_URL=http://localhost:8080
 # Only for load tests
 SKIP_SIGN_IN_CODE=
 

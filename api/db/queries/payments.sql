@@ -92,7 +92,9 @@ SET last_error = @last_error,
     updated_at = now()
 WHERE id = @id AND status = @status AND key_version <= @key_version;
 
--- name: MarkCaptured :one
+-- name: MarkCaptured :many
+-- Returns the booking that is now confirmed, with a ticket for each of its seats.
+-- No row means that someone else was faster.
 WITH paid AS (
     UPDATE payments p SET status = 'captured', updated_at = now()
     WHERE p.id = @id AND p.status = 'capture_pending'
@@ -101,8 +103,11 @@ WITH paid AS (
     UPDATE bookings b SET status = 'confirmed'
     FROM paid WHERE b.hold_id = paid.hold_id AND b.status = 'pending_capture'
     RETURNING b.id
+), printed AS (
+    INSERT INTO tickets (booking_id, seat_id)
+    SELECT confirmed.id, bs.seat_id FROM confirmed JOIN booking_seats bs ON bs.booking_id = confirmed.id
 )
-SELECT count(*) FROM confirmed;
+SELECT id FROM confirmed;
 
 -- name: MarkCanceled :execrows
 UPDATE payments SET status = 'canceled', updated_at = now()

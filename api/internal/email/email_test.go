@@ -55,6 +55,27 @@ func TestAnEmailArrivesOnceAndIsThenForgotten(t *testing.T) {
 	require.Zero(t, waiting(t, pool), "it can have a code in it")
 }
 
+func TestAnEmailBringsItsPictures(t *testing.T) {
+	pool, to := testdb.OwnPool(t), newAddress()
+	large := bytes.Repeat([]byte("not really a png \x00\xff"), 100) // more than one line of base64
+	images := []email.Image{{Name: "ticket-1", PNG: large}, {Name: "ticket-2", PNG: []byte("\x89PNG")}}
+	html := `<img src="` + string(images[0].Source()) + `"><img src="` + string(images[1].Source()) + `">`
+	queue(t, pool, email.Message{To: to, Subject: "Pictures", Text: "Two pictures", HTML: html, Images: images})
+	require.NoError(t, outbox(pool, testdb.MailServer(t)).Work(t.Context()))
+
+	mails := testdb.MailTo(t, to)
+	require.Len(t, mails, 1)
+	require.Contains(t, mails[0].Text, "Two pictures")
+	require.Contains(t, mails[0].HTML, "<img")
+	require.Len(t, mails[0].Inline, 2)
+	for i, inline := range mails[0].Inline {
+		require.Equal(t, "image/png", inline.ContentType)
+		require.Equal(t, images[i].Name+".png", inline.FileName)
+		require.Equal(t, string(images[i].Source()), "cid:"+inline.ContentID)
+		require.Equal(t, images[i].PNG, testdb.Picture(t, mails[0], inline))
+	}
+}
+
 func TestSeveralWorkersSendEachEmailOnce(t *testing.T) {
 	pool := testdb.OwnPool(t)
 	addresses := make([]string, 60)

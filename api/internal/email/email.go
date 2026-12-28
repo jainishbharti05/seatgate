@@ -4,7 +4,9 @@ package email
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"sync"
 	"time"
@@ -37,14 +39,35 @@ func count(ctx context.Context, n int64, result string) {
 // Message is one email to one person.
 type Message struct {
 	To, Subject, Text, HTML string
+	Images                  []Image
 }
+
+// Image travels inside the email, because many programs don't load pictures from
+// a website, and one from there could tell who reads the email and when.
+type Image struct {
+	Name string `json:"name"` // unique within the email, without the file type
+	PNG  []byte `json:"png"`
+}
+
+// Source is the src of the <img> that shows it. Package html/template would
+// refuse it as a plain string, because it doesn't know such addresses.
+func (i Image) Source() template.URL { return template.URL("cid:" + i.contentID()) }
+
+func (i Image) contentID() string { return i.Name + "@seatgate.example" }
 
 // Queue stores an email for the worker to send. Give it the transaction that
 // makes the email necessary, so there is never one without the other. An email
 // that could not be sent for as long as validFor is deleted.
 func Queue(ctx context.Context, q *store.Queries, m Message, validFor time.Duration) error {
+	images := []byte("[]") // not null, which is what no images would become
+	if len(m.Images) > 0 {
+		var err error
+		if images, err = json.Marshal(m.Images); err != nil {
+			return fmt.Errorf("queue email: %w", err)
+		}
+	}
 	err := q.QueueEmail(ctx, store.QueueEmailParams{
-		Recipient: m.To, Subject: m.Subject, BodyText: m.Text, BodyHtml: m.HTML, ValidSeconds: validFor.Seconds(),
+		Recipient: m.To, Subject: m.Subject, BodyText: m.Text, BodyHtml: m.HTML, Images: images, ValidSeconds: validFor.Seconds(),
 	})
 	if err != nil {
 		return fmt.Errorf("queue email: %w", err)
@@ -92,7 +115,11 @@ func (o *Outbox) Work(ctx context.Context) error {
 func (o *Outbox) send(ctx context.Context, e store.LeaseEmailsRow) error {
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	if err := o.sender.Send(sendCtx, e.ID, Message{To: e.Recipient, Subject: e.Subject, Text: e.BodyText, HTML: e.BodyHtml}); err != nil {
+	m := Message{To: e.Recipient, Subject: e.Subject, Text: e.BodyText, HTML: e.BodyHtml}
+	if err := json.Unmarshal(e.Images, &m.Images); err != nil {
+		return fmt.Errorf("read images: %w", err)
+	}
+	if err := o.sender.Send(sendCtx, e.ID, m); err != nil {
 		return err
 	}
 	count(ctx, 1, "sent")
