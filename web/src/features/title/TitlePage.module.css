@@ -1,0 +1,13 @@
+.title { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px 60px; align-items: start; }
+.wide { grid-column: 1 / -1; }
+.picture { aspect-ratio: 84 / 24; }
+.description { max-width: 58ch; margin-top: 18px; font-size: 1.125rem; }
+
+.cities { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 12px; }
+.cities button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--quiet); }
+.cities button[aria-pressed="true"] { color: var(--ink); font-weight: 600; text-decoration: underline 2px; text-underline-offset: 8px; }
+
+@media (max-width: 860px) {
+  .title { grid-template-columns: minmax(0, 1fr); }
+  .picture { aspect-ratio: 48 / 22; }
+}

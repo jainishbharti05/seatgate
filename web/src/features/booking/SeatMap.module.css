@@ -1,0 +1,68 @@
+.hall { padding-bottom: 14px; overflow-x: auto; container-type: inline-size; }
+.plan {
+  --gap: clamp(3px, 0.6cqi, 7px);
+  /* As large as the longest row allows, and still easy to hit with a finger. */
+  --size: clamp(29px, calc((100cqi - 64px) / var(--row) - var(--gap)), 38px);
+  display: grid;
+  gap: 30px;
+  justify-items: center;
+  width: max-content;
+  min-width: 100%;
+  padding: 4px 4px 0;
+}
+.front {
+  width: 64%;
+  padding: 12px;
+  border-radius: 5px 5px 50% 50% / 5px 5px 100% 100%;
+  background: var(--soft);
+  font-size: 0.94rem;
+  font-weight: 500;
+  text-align: center;
+}
+.section { --free: var(--lit); display: grid; gap: var(--gap); justify-items: center; }
+/* Further back, a little paler. */
+.section ~ .section { --free: color-mix(in oklab, var(--lit) 72%, var(--bg)); }
+.section ~ .section ~ .section { --free: color-mix(in oklab, var(--lit) 48%, var(--bg)); }
+.section h2 { margin-bottom: 8px; font-size: 1rem; letter-spacing: 0; }
+.section h2 span { color: var(--quiet); font-weight: 400; }
+
+.row { display: flex; gap: var(--gap); }
+.label { align-self: center; width: 22px; color: var(--quiet); font-size: 0.8rem; text-align: center; }
+
+.seat {
+  /* The middle of a row is further from the stage than its ends. */
+  --drop: calc((1 - var(--bend) * var(--bend)) * 14px);
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  border: 0;
+  border-radius: 34% 34% 14% 14%;
+  background: var(--free);
+  color: transparent;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  translate: 0 var(--drop);
+  rotate: calc(var(--bend) * -9deg);
+  transition: scale 0.25s var(--ease), background-color 0.2s, opacity 0.2s;
+}
+.seat:hover:enabled { scale: 1.16; }
+.seat:is(:hover:enabled, :focus-visible) { color: var(--on-lit); }
+.seat:disabled { cursor: default; }
+.seat[data-look="taken"] { background: var(--empty); scale: 0.62; }
+.seat:is([data-look="selected"], [data-look="mine"]) { background: var(--ink); color: var(--bg); scale: 1.1; }
+.hall[data-held] .seat:not([data-look="mine"]) { opacity: 0.4; }
+
+.legend { display: flex; gap: 20px; justify-content: center; margin-top: 18px; color: var(--quiet); font-size: 0.875rem; }
+.legend span { display: flex; gap: 7px; align-items: center; }
+.legend i { width: 14px; height: 14px; border-radius: 5px 5px 2px 2px; background: var(--lit); }
+.legend [data-look="selected"] { background: var(--ink); }
+.legend [data-look="taken"] { background: var(--empty); scale: 0.72; }
+
+@media (max-width: 1000px) {
+  .seat { scroll-margin-block: 80px 55vh; } /* the panel covers the lower part */
+}
+@media (forced-colors: active) {
+  .seat { border: 1px solid ButtonText; }
+  .seat:is([data-look="selected"], [data-look="mine"]) { background: Highlight; forced-color-adjust: none; }
+}

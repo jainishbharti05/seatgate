@@ -1,0 +1,7 @@
+.order { display: grid; gap: 28px; }
+.order h1 { margin-bottom: 12px; }
+
+.tickets { display: flex; gap: 24px; overflow-x: auto; scroll-snap-type: x mandatory; }
+.tickets li { flex: 0 0 min(760px, 100%); scroll-snap-align: start; }
+/* The next one looks in from the side, so that nobody overlooks it. */
+.tickets li:not(:only-child) { flex-basis: min(760px, 92%); }

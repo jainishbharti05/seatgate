@@ -1,8 +1,9 @@
 // The waiting page. It is one small file without React that never asks for the
 // seat map, because thousands of people can have it open. Its only request to
 // the api is the one for the place in line.
-import "@fontsource-variable/familjen-grotesk/wght.css";
-import "../../styles.css";
+import "@fontsource-variable/onest/wght.css";
+import "../../styles/base.css";
+import "./wait.css";
 import { forgetTicket, waitForAdmission, type Place } from "./admission";
 import type { ApiError } from "../../api/http";
 import { serverNow } from "../../api/serverClock";
@@ -10,7 +11,9 @@ import { api } from "../../api/shop";
 import { paths } from "../../lib/paths";
 import { count } from "../../lib/text";
 import { dateTime } from "../../lib/time";
+import { colourOf } from "../../pictures/colours";
 import { onThemeChange, switchTheme, themeSwitchName } from "../../theme/theme";
+import { showCrowd } from "./crowd";
 import { forgetErrand, readErrand, saveErrand } from "./errand";
 
 const eventId = location.pathname.split("/")[2] ?? "";
@@ -27,9 +30,12 @@ function show(name: string, text: string) {
 const goToEvent = () => location.replace(paths.event(eventId));
 
 function showPlace(place: Place) {
-  const { position } = place;
+  const { position, queueLength } = place;
+  const ahead = (position ?? 1) - 1;
   document.title = position ? `Number ${position} in line | SeatGate` : "Waiting room | SeatGate";
-  show("title", position ? `You are number ${position} in line` : "Joining the line…");
+  show("number", ahead > 0 ? ahead.toLocaleString() : "");
+  show("title", !position ? "Joining the line…" : ahead === 0 ? "You are next in line" : `${ahead === 1 ? "person is" : "people are"} ahead of you`);
+  if (position) showCrowd({ ahead, behind: Math.max(0, (queueLength ?? position) - position) });
   show("wait", waitText(place));
   show("behind", behindText(place));
 }
@@ -73,7 +79,9 @@ onThemeChange(nameTheme);
 nameTheme();
 
 if (errand) {
-  document.querySelector("main")!.classList.add(`paper-${errand.category}`);
+  const main = document.querySelector("main")!;
+  main.dataset.showColour = "";
+  main.style.setProperty("--c", colourOf(errand));
   show("event", errand.eventName);
   if (errand.seatIds.length > 0) {
     show("seats", `We hold the ${count(errand.seatIds.length, "seat")} you chose as soon as it's your turn, unless someone else takes them first.`);
@@ -92,7 +100,8 @@ waitForAdmission(eventId, showPlace, left.signal).then(
     document.title = "Waiting room | SeatGate";
     show("title", "You are not in line");
     show("wait", error.message);
-    for (const name of ["behind", "seats", "keep-open"]) show(name, "");
+    for (const name of ["number", "behind", "seats", "keep-open"]) show(name, "");
+    document.getElementById("crowd")!.hidden = true;
     leave.textContent = "Back to the event";
   },
 );

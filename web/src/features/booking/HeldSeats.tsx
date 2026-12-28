@@ -4,6 +4,7 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { count } from "../../lib/text";
 import { Countdown } from "./Countdown";
 import { OrderSummary } from "./OrderSummary";
+import styles from "./HeldSeats.module.css";
 import { CARD_FORM_ERROR } from "./payment/cardForm";
 
 // Stripe's code is loaded only when someone pays. Without a key, as after
@@ -34,22 +35,20 @@ export function HeldSeats({ hold, event, email, checkout, sections, busy, onPay,
   return (
     <>
       <h2 ref={top}>{count(hold.seat_ids.length, "seat")} held for you</h2>
-      <Countdown until={hold.expires_at} />
+      <Countdown key={hold.expires_at} until={hold.expires_at} />
       <OrderSummary event={event} seatIds={hold.seat_ids} sections={sections} email={email} />
       {hold.status === "paying" && checkout ? (
-        <ErrorBoundary fallback={<p className="card-error" role="alert">{CARD_FORM_ERROR}</p>}>
+        <ErrorBoundary fallback={<p className="error" role="alert">{CARD_FORM_ERROR}</p>}>
           <Suspense fallback={<p>Loading the card form…</p>}>
             <CardForm clientSecret={checkout.client_secret} amountCents={checkout.amount_cents} onAuthorized={onAuthorized} />
           </Suspense>
         </ErrorBoundary>
       ) : (
-        <button type="button" className="action" disabled={busy} onClick={onPay}>
+        <button type="button" className="button wide" disabled={busy} onClick={onPay}>
           {busy ? "One moment…" : "Go to payment"}
         </button>
       )}
-      <button type="button" className="action secondary" disabled={busy} onClick={onRelease}>
-        Release seats
-      </button>
+      <button type="button" className={`link ${styles.release}`} disabled={busy} onClick={onRelease}>Release seats</button>
     </>
   );
 }

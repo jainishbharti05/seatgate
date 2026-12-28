@@ -34,12 +34,12 @@ test("after closing the browser, someone signs in again and finds their tickets"
   await later.goto("/orders");
   await askForCode(later, email);
   await codeField(later).fill(await codeFor(later, email, 2));
-  await later.getByRole("button", { name: "Show my orders" }).click();
+  await later.getByRole("button", { name: "Show my tickets" }).click();
   await later.getByRole("link", { name: "2 seats" }).click();
 
   await expect(tickets(later)).toHaveCount(2);
-  await expect(tickets(later).nth(0)).toContainText("Row A, seat 1");
-  await expect(tickets(later).nth(1)).toContainText("Row A, seat 2");
+  await expect(tickets(later).nth(0)).toHaveAccessibleName("Ticket for Floor, Row A, seat 1");
+  await expect(tickets(later).nth(1)).toHaveAccessibleName("Ticket for Floor, Row A, seat 2");
   const codes = new Set<string>();
   for (const colorScheme of ["light", "dark"] as const) {
     await later.emulateMedia({ colorScheme });
@@ -70,7 +70,7 @@ test("the email brings the tickets and leads to them, but only for the buyer", a
   await page.getByRole("link", { name: "Show your tickets" }).click();
   await expect(tickets(page)).toHaveCount(2);
   expect(page.url()).toBe(link);
-  for (const ticket of await tickets(page).all()) expect(mail.Text).toContain(await ticket.locator(".ticket-code").textContent());
+  for (const ticket of await tickets(page).all()) expect(mail.Text).toContain(await ticket.getByText(/^\w{4}( \w{4}){3}$/).textContent());
 
   const other = await (await browser.newContext()).newPage();
   await other.goto(link);
@@ -79,7 +79,7 @@ test("the email brings the tickets and leads to them, but only for the buyer", a
   await codeField(other).fill(await codeFor(other, stranger));
   await other.getByRole("button", { name: "Show my tickets" }).click();
   await expect(other.getByRole("alert")).toContainText("This account has no such order.");
-  await other.getByRole("link", { name: "See your orders" }).click();
+  await other.getByRole("link", { name: "See your tickets" }).click();
   await expect(other.getByText("Nothing booked with this email yet.")).toBeVisible();
 });
 
@@ -97,7 +97,7 @@ test("orders are sorted by date, and say when something is over or was not paid"
   await page.route("**/api/session", (route) => route.fulfill({ json: { id: crypto.randomUUID(), email: "a@example.com" } }));
   await page.route("**/api/bookings", (route) => route.fulfill({ json: { bookings: orders } }));
   await page.goto("/orders");
-  await expect(page.locator(".stub h2")).toHaveText(["Just started", "Paying", "Refused", "In a week", "Yesterday", "Long ago"]);
+  await expect(page.getByRole("main").getByRole("listitem").getByRole("heading")).toHaveText(["Just started", "Paying", "Refused", "In a week", "Yesterday", "Long ago"]);
   await expect(page.getByRole("link", { name: "Refused" })).toContainText("Not paid, not booked");
   await expect(page.getByRole("link", { name: "Paying" })).toContainText("Confirming payment");
 
@@ -139,10 +139,10 @@ test("someone cancels an order, gets the money back, and someone else can have t
   await expect(cancelled).toContainText("Floor, row A, seats 1 and 2");
   await expect(cancelled).toContainText("Refunded$100.00", soon); // the page finds out by itself
   await expect(tickets(page)).toHaveCount(1);
-  await expect(page.locator(".qr")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "QR code" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await seat.click(); // on a page that was open all the time
-  await page.getByRole("link", { name: "All your orders" }).click();
+  await page.getByRole("link", { name: "All your tickets" }).click();
   await expect(page.getByRole("link", { name: "2 seats" })).toContainText("Cancelled");
 });
 

@@ -14,7 +14,7 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
-    "@fontsource-variable/familjen-grotesk": "6.0.1",
+    "@fontsource-variable/onest": "6.0.1",
     "@stripe/react-stripe-js": "8.0.1",
     "@stripe/stripe-js": "10.5.1",
     "jsqr": "1.4.0",

@@ -1,0 +1,4 @@
+.credit { display: flex; align-items: center; gap: 16px; margin-top: 56px; }
+.credit a { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.credit svg { display: block; height: 34px; }
+.credit p { max-width: 24rem; color: var(--quiet); font-size: 0.9rem; }

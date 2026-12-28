@@ -57,13 +57,14 @@ var confirmationHTML string
 
 var confirmationTemplate = template.Must(template.New("confirmation").Parse(confirmationHTML))
 
-// paper has the colours of tickets in light and dark mode, as in styles.css.
-var paper = map[string][2]string{
-	"concert": {"#f7c3d0", "#6b2f44"},
-	"comedy":  {"#f8dd72", "#5e4a0d"},
-	"theatre": {"#c5d9f3", "#274769"},
-	"sport":   {"#f5b993", "#6d3c1d"},
-	"movie":   {"#d5c9ee", "#473b72"},
+// colours are those of the pictures that stand for each category on our pages,
+// see web/src/pictures/colours.ts. White text can be read on all of them.
+var colours = map[string]string{
+	"concert": "#94306f",
+	"comedy":  "#b2343c",
+	"theatre": "#8d2450",
+	"sport":   "#28468f",
+	"movie":   "#2c5d63",
 }
 
 type emailTicket struct {
@@ -105,7 +106,7 @@ func (c *Confirmation) write(b Booking) (email.Message, error) {
 	var html bytes.Buffer
 	err = confirmationTemplate.Execute(&html, map[string]any{
 		"Name": b.Event.Name, "Where": where, "When": when, "Tickets": tickets, "Total": total, "Link": link, "Credit": credit,
-		"Paper": template.CSS(paper[b.Event.Category][0]), "DarkPaper": template.CSS(paper[b.Event.Category][1]),
+		"Colour": template.CSS(colours[b.Event.Category]),
 	})
 	if err != nil {
 		return email.Message{}, err

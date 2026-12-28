@@ -92,6 +92,7 @@ export function useBooking(eventId: string) {
       seatIds: [...latestSelected.current],
       eventName: event!.name,
       category: event!.category,
+      artwork: event!.artwork,
       saleStartsAt: event!.sale_starts_at,
       admitted: false,
     });

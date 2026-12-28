@@ -5,6 +5,7 @@ import { api } from "../../api/shop";
 import type { Order } from "../../api/types";
 import { money } from "../../lib/money";
 import { dayAndTime } from "../../lib/time";
+import styles from "./CancelOrder.module.css";
 
 /** Asks once more before it cancels, because there is no way back. */
 export function CancelOrder({ order, onChange }: { order: Order; onChange: () => Promise<void> }) {
@@ -19,7 +20,7 @@ export function CancelOrder({ order, onChange }: { order: Order; onChange: () =>
 
   const until = dayAndTime(order.event.cancel_until, order.event.time_zone);
   if (serverNow() >= Date.parse(order.event.cancel_until)) {
-    return <p className="lead">This order could be cancelled until {until}.</p>;
+    return <p className="prose">This order could be cancelled until {until}.</p>;
   }
 
   async function cancel() {
@@ -37,14 +38,14 @@ export function CancelOrder({ order, onChange }: { order: Order; onChange: () =>
 
   const seats = order.seats.length;
   return (
-    <section className="cancel" aria-labelledby="cancel-title">
+    <section className={asking ? `panel ${styles.cancel}` : styles.cancel} aria-labelledby="cancel-title">
       {asking ? (
         <>
           <h2 id="cancel-title" ref={question} tabIndex={-1}>Cancel {seats === 1 ? "this seat" : `all ${seats} seats`}?</h2>
           <p>The tickets stop working at once, and {money(order.total_cents)} goes back to your card. You can’t undo this.</p>
-          <div className="choice">
-            <button type="button" className="action" disabled={busy} onClick={cancel}>{busy ? "Cancelling…" : "Cancel the order"}</button>
-            <button type="button" className="action secondary" disabled={busy} onClick={() => setAsking(false)}>Keep my tickets</button>
+          <div className={styles.choice}>
+            <button type="button" className="button" disabled={busy} onClick={cancel}>{busy ? "Cancelling…" : "Cancel the order"}</button>
+            <button type="button" className="link" disabled={busy} onClick={() => setAsking(false)}>Keep my tickets</button>
           </div>
         </>
       ) : (
@@ -57,7 +58,7 @@ export function CancelOrder({ order, onChange }: { order: Order; onChange: () =>
           <button type="button" className="link" onClick={() => setAsking(true)}>Cancel this order</button>
         </>
       )}
-      <p className="card-error" role="alert">{refusal}</p>
+      <p className="error" role="alert">{refusal}</p>
     </section>
   );
 }

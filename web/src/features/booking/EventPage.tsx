@@ -1,12 +1,14 @@
 import { useMemo } from "react";
-import { Bar } from "../../components/Bar";
+import { Header } from "../../components/Header";
 import { TmdbCredit } from "../../components/TmdbCredit";
 import { paths } from "../../lib/paths";
 import { dayAndTime } from "../../lib/time";
 import { usePageTitle } from "../../lib/usePageTitle";
+import { inColourOf } from "../../pictures/colours";
 import { Account } from "../account/Account";
 import { BookedTicket } from "./BookedTicket";
 import { ChosenSeats } from "./ChosenSeats";
+import styles from "./EventPage.module.css";
 import { HeldSeats } from "./HeldSeats";
 import { SeatMap } from "./SeatMap";
 import { useBooking } from "./useBooking";
@@ -25,55 +27,58 @@ export function EventPage({ eventId }: { eventId: string }) {
 
   return (
     <>
-      <Bar>
+      <Header>
         {user && <Account user={user} onSignOut={signOut} />}
-      </Bar>
+      </Header>
       {loadError && <main className="page"><p role="alert">{loadError} <a href={paths.home}>See what is on</a></p></main>}
-      {event && seatMap && paid && (
-        <main className={`page paper-${event.category}`}>
-          <BookedTicket event={event} hold={paid} sections={seatMap.sections} email={user?.email} onBuyMore={booking.buyMore} />
-          <p className="notice" role="status">{notice}</p>
+      {event && seatMap && (
+        <main className="page" {...inColourOf(event)}>
+          {paid ? (
+            <>
+              <BookedTicket event={event} hold={paid} sections={seatMap.sections} email={user?.email} onBuyMore={booking.buyMore} />
+              <p className={styles.notice} role="status">{notice}</p>
+            </>
+          ) : (
+            <div className={styles.event}>
+              <div className={styles.head}>
+                <h1>{event.name}</h1>
+                <p className="quiet">
+                  {event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}.{" "}
+                  <a href={paths.title(event.title_id)}>Other times</a>
+                </p>
+              </div>
+              <SeatMap
+                event={event}
+                sections={seatMap.sections}
+                selected={selected}
+                mine={mine}
+                canChoose={!hold && !busy}
+                found={booking.found}
+                onToggle={toggle}
+              />
+              <aside className={hold ? `${styles.side} ${styles.held}` : styles.side} aria-label="Your seats">
+                {hold ? (
+                  <HeldSeats
+                    hold={hold}
+                    event={event}
+                    email={user?.email}
+                    checkout={booking.checkout}
+                    sections={seatMap.sections}
+                    busy={busy}
+                    onPay={booking.pay}
+                    onAuthorized={booking.onAuthorized}
+                    onRelease={booking.release}
+                  />
+                ) : (
+                  <ChosenSeats booking={booking} event={event} sections={seatMap.sections} />
+                )}
+                <p className={styles.notice} role="status">{notice}</p>
+              </aside>
+            </div>
+          )}
           {event.tmdb_id !== null && <TmdbCredit filmId={event.tmdb_id} />}
         </main>
       )}
-      {event && seatMap && !paid && (
-        <main className={`page event paper-${event.category}`}>
-          <div className="event-title">
-            <h1>{event.name}</h1>
-            <p>
-              {event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}.{" "}
-              <a href={paths.title(event.title_id)}>Other times</a>
-            </p>
-          </div>
-          <SeatMap
-            sections={seatMap.sections}
-            selected={selected}
-            mine={mine}
-            canChoose={!hold && !busy}
-            found={booking.found}
-            onToggle={toggle}
-          />
-          <aside className={hold ? "side side-held" : "side"} aria-label="Your seats">
-            {hold ? (
-              <HeldSeats
-                hold={hold}
-                event={event}
-                email={user?.email}
-                checkout={booking.checkout}
-                sections={seatMap.sections}
-                busy={busy}
-                onPay={booking.pay}
-                onAuthorized={booking.onAuthorized}
-                onRelease={booking.release}
-              />
-            ) : (
-              <ChosenSeats booking={booking} event={event} sections={seatMap.sections} />
-            )}
-            <p className="notice" role="status">{notice}</p>
-          </aside>
-        </main>
-      )}
-      {event && seatMap && !paid && event.tmdb_id !== null && <div className="page"><TmdbCredit filmId={event.tmdb_id} /></div>}
     </>
   );
 }

@@ -10,24 +10,24 @@
     <script type="module" src="/src/features/waiting/wait.ts"></script>
   </head>
   <body>
-    <header class="bar">
-      <a class="wordmark" href="/">SeatGate</a>
+    <header class="header">
+      <a class="logo" href="/">SeatGate</a>
       <button type="button" class="theme-switch" id="theme" aria-label="Switch to dark mode"></button>
     </header>
     <main class="page waiting">
-      <div class="ticket pass">
-        <div class="ticket-main">
-          <p id="event" hidden></p>
-          <h1 id="title" aria-live="polite">Joining the line…</h1>
-          <p id="wait" aria-live="polite" hidden></p>
-          <p id="behind" hidden></p>
-          <p id="seats" hidden></p>
-        </div>
-        <div class="ticket-end">
-          <p id="keep-open">Keep this page open. It moves on by itself.</p>
-          <button type="button" id="leave" class="link">Leave the line</button>
-        </div>
+      <p id="event" class="quiet" hidden></p>
+      <h1 aria-live="polite">
+        <span id="number" class="number" hidden></span>
+        <span id="title">Joining the line…</span>
+      </h1>
+      <canvas id="crowd" class="crowd" aria-hidden="true"></canvas>
+      <div>
+        <p id="wait" class="wait" aria-live="polite" hidden></p>
+        <p id="behind" hidden></p>
+        <p id="seats" hidden></p>
+        <p id="keep-open">Keep this page open. It moves on by itself.</p>
       </div>
+      <button type="button" id="leave" class="link">Leave the line</button>
     </main>
   </body>
 </html>

@@ -1,0 +1,5 @@
+.form, .form fieldset { display: grid; gap: 14px; }
+.form legend { margin-bottom: 8px; }
+.form fieldset { gap: 0; }
+.form fieldset label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.form input[type="radio"] { width: 18px; height: 18px; margin: 0; accent-color: var(--lit); }

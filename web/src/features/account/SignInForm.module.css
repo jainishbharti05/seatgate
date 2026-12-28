@@ -1,0 +1,10 @@
+.form { display: grid; gap: 14px; }
+.sentTo { overflow-wrap: anywhere; }
+.form .code {
+  padding-right: 0; /* the space after the last digit is enough */
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.35em;
+}
+.other { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: -6px; }

@@ -1,0 +1,4 @@
+.booked { display: grid; gap: 28px; }
+.number { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; }
+.booked a:global(.button) { padding-inline: 10px; }
+.next { display: flex; flex-wrap: wrap; gap: 0 28px; margin-top: -16px; }

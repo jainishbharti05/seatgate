@@ -1,0 +1,17 @@
+.waiting { display: grid; gap: 26px; align-content: start; justify-items: start; max-width: calc(900px + 2 * var(--side)); }
+.waiting h1 { font-size: 1.75rem; line-height: 1.2; }
+.waiting .number {
+  display: block;
+  margin-bottom: 10px;
+  font-size: clamp(3.75rem, 11vw, 8.25rem);
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+}
+.waiting [hidden] { display: none; }
+.waiting p { max-width: 58ch; }
+.waiting .wait { font-weight: 600; font-size: 1.2rem; }
+.crowd { width: 100%; aspect-ratio: 60 / 14; }
+
+@media (max-width: 560px) {
+  .crowd { aspect-ratio: 32 / 12; }
+}

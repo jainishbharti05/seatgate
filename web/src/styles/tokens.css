@@ -1,0 +1,35 @@
+/* The colours, sizes and movements that everything is made of.
+
+   One shape runs through all pages: a theatre seat, round at the top and nearly
+   square at the bottom. Pictures, buttons, fields and tickets have it. */
+:root {
+  /* light-dark() takes the first colour in light mode. The computer decides,
+     until the visitor picks one, see theme/theme.ts. */
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #16141b);
+  --ink: light-dark(#1d1a26, #f3f0f7);
+  --quiet: light-dark(#625d70, #aea8bb);
+  --empty: light-dark(#e6e4eb, #34303e); /* a seat that nobody can take */
+  --soft: light-dark(#f5f4f7, #201d27); /* fields and panels */
+  --alert: light-dark(#b3203a, #ff9aa9);
+  --on-lit: light-dark(#ffffff, #16141b);
+  --go: #12715b; /* let in at the gate, the same in both modes */
+  --stop: #b3203a;
+
+  --c: #4b3a8f; /* the colour of the show, see pictures/colours.ts */
+
+  --seat: 14px 14px 5px 5px;
+  --panel: 30px 30px 9px 9px;
+  --ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+  --side: max(16px, 3.5vw, calc((100vw - 1240px) / 2));
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* --lit is that colour, light enough to be read in the dark. It is set again
+   wherever a show sets its own colour, because it doesn't follow by itself.
+   --half is between that and an empty seat. */
+:root, [data-show-colour] {
+  --lit: light-dark(var(--c), color-mix(in oklab, var(--c) 58%, #fff));
+  --half: color-mix(in oklab, var(--lit) 55%, var(--bg));
+}

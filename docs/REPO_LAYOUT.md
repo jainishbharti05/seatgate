@@ -56,7 +56,10 @@ seatgate/
       components/         parts that several features use
       api/                requests to our api, and the types of what it answers
       lib/                small functions about money, time and text, and shared hooks
+      pictures/           the drawings, and how they and other things are painted as theatre seats
       theme/              light and dark mode
+      styles/             colours and what every page needs. The rest is in a .module.css file
+                          next to its component.
     e2e/                  Playwright tests against the running system
   loadtest/               k6 scripts, run.sh, compare.sh and break.sh, which breaks things for `make demo-failure`
   deploy/

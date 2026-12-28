@@ -1,25 +1,39 @@
 import type { Order, OrderedSeat } from "../../api/types";
-import { Artwork } from "../../components/Artwork";
+import { Pass } from "../../components/Pass";
 import { dayAndTime } from "../../lib/time";
 import { QrCode } from "./QrCode";
+import styles from "./SeatTicket.module.css";
 
-/** The stub that is torn off at the entrance has the QR code. */
-export function SeatTicket({ order: { event }, seat }: { order: Order; seat: OrderedSeat }) {
+/** The ticket of one seat. All of it is on each, because people send screenshots of single ones. */
+export function SeatTicket({ order: { event }, seat, position }: {
+  order: Order;
+  seat: OrderedSeat;
+  /** Like "Ticket 1 of 3". */
+  position: string;
+}) {
   const { code, qr } = seat.ticket!;
   const place = `Row ${seat.row}, seat ${seat.number}`;
   return (
-    <article className="ticket pass admit" aria-label={`Ticket for ${seat.section}, ${place}`}>
-      <div className="ticket-main">
-        <Artwork of={event} />
-        <h2>{place}</h2>
-        <p>{seat.section}</p>
-        {/* Again on each ticket, because people send screenshots of single ones. */}
-        <p className="admit-show">{event.name}<br />{event.venue}, {dayAndTime(event.starts_at, event.time_zone)}</p>
+    <Pass
+      of={event}
+      label={`Ticket for ${seat.section}, ${place}`}
+      aside={
+        <div className={styles.code}>
+          <QrCode rows={qr} label={`QR code for ${place}`} />
+          <p>{code.match(/.{4}/g)!.join(" ")}</p>
+        </div>
+      }
+    >
+      <div>
+        <h2>{event.name}</h2>
+        <p className="quiet">{event.venue}, {event.city}<br />{dayAndTime(event.starts_at, event.time_zone)}</p>
       </div>
-      <div className="ticket-end">
-        <QrCode rows={qr} label={`QR code for ${place}`} />
-        <p className="ticket-code">{code.match(/.{4}/g)!.join(" ")}</p>
-      </div>
-    </article>
+      <dl className={styles.seat}>
+        <div><dt>Section</dt><dd>{seat.section}</dd></div>
+        <div><dt>Row</dt><dd>{seat.row}</dd></div>
+        <div><dt>Seat</dt><dd>{seat.number}</dd></div>
+      </dl>
+      <p className="quiet">{position}</p>
+    </Pass>
   );
 }

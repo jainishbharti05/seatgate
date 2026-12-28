@@ -1,0 +1,3 @@
+.cancel { display: grid; gap: 10px; justify-items: start; max-width: 60ch; }
+.cancel h2 { font-size: 1.35rem; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; margin-top: 6px; }

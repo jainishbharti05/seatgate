@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api } from "../../api/shop";
 import type { User } from "../../api/types";
 import { explainSignIn, readSentCode, saveSentCode, sendCode } from "./signIn";
+import styles from "./SignInForm.module.css";
 
 /** Only in the local system, where a mail server in Docker catches all emails. */
 const MAILBOX = import.meta.env.VITE_MAILBOX_URL;
@@ -62,27 +63,25 @@ export function SignInForm({ why, action, busy, onSignedIn }: {
   }
 
   return (
-    <form onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit}>
       {sent ? (
         <>
           <label className="field">
-            <span className="sent-to">Enter the 6 digits we sent to {sent.email}</span>
-            <span className="code-slip">
-              <input
-                key={sent.id}
-                className="code"
-                name="code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                autoFocus={justSent}
-                required
-                pattern="[0-9]{6}"
-                title="The 6 digits from the email"
-                value={code}
-                // Not a maximum length, because that would cut off a pasted "123 456".
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              />
-            </span>
+            <span className={styles.sentTo}>Enter the 6 digits we sent to {sent.email}</span>
+            <input
+              key={sent.id}
+              className={styles.code}
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus={justSent}
+              required
+              pattern="[0-9]{6}"
+              title="The 6 digits from the email"
+              value={code}
+              // Not a maximum length, because that would cut off a pasted "123 456".
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            />
           </label>
           {MAILBOX && <p>This copy sends no real emails. <a href={MAILBOX} target="_blank" rel="noreferrer">Open its mailbox</a></p>}
         </>
@@ -103,13 +102,13 @@ export function SignInForm({ why, action, busy, onSignedIn }: {
           <p>{why}</p>
         </>
       )}
-      {failure && <p className="card-error" role="alert">{failure}</p>}
-      {news && <p className="sign-in-news" role="status">{news}</p>}
-      <button type="submit" className="action" disabled={disabled}>
+      {failure && <p className="error" role="alert">{failure}</p>}
+      {news && <p role="status">{news}</p>}
+      <button type="submit" className="button wide" disabled={disabled}>
         {disabled ? "One moment…" : sent ? action : "Email me a code"}
       </button>
       {sent && (
-        <p className="sign-in-other">
+        <p className={styles.other}>
           <button type="button" className="link" disabled={disabled} onClick={() => send(true)}>Send a new code</button>
           <button type="button" className="link" disabled={disabled} onClick={useAnotherEmail}>Use another email</button>
         </p>
