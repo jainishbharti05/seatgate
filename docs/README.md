@@ -1,6 +1,6 @@
-# SeatGate plan
+# SeatGate design
 
-Status: approved on 2026-12-27. Numbers from the running system will be added to the top-level README as they are measured.
+Status: approved on 2026-12-27 and built by 2026-12-28. The [top-level README](../README.md) has the main numbers and the video.
 
 Read in this order:
 

@@ -48,7 +48,7 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Rate limits:** four limiters on one Redis let exactly the allowed number through, and a Redis that is gone or silent doesn't open the limit or slow requests down.
 
-**HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
+**HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 
 **Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
 
@@ -139,7 +139,7 @@ These versions compile only with the build tag `lockbench`, and `make lint` chec
 
 400 shoppers want 500 seats, and 90 people a minute are let in. With the rate of `sale`, the seats would be gone before the last failure. `make demo-failure SHOPPERS=800` only makes the line longer.
 
-A small program, `loadtest watch`, looks at the sale 4 times a second: it opens the event page through nginx, and reads the line from Redis and the bookings from Postgres. The report shows the line over time, how long each part needed to work again, and the result of each audit query. The same output is used in the video.
+A small program, `loadtest watch`, looks at the sale 4 times a second: it opens the event page through nginx, and reads the line from Redis and the bookings from Postgres. The report shows the line over time, how long each part needed to work again, and the result of each audit query. The [video](seatgate-demo.mp4) shows this demo.
 
 It fails if a check of the load test fails, or if one of these is not true:
 

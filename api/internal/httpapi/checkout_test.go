@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/fakepay"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
@@ -38,7 +39,7 @@ func TestPurchase(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	payments := payment.NewService(pool, payment.NewStripe("sk_test_fake", stripeServer.URL), logger)
 	api = httpapi.New(httpapi.Deps{
-		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Webhooks: payment.NewInbox(pool, secret),
+		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Bookings: booking.NewService(pool), Webhooks: payment.NewInbox(pool, secret),
 		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), Admissions: tokens,
 	})
 	newShopper := func() *client {
@@ -77,6 +78,19 @@ func TestPurchase(t *testing.T) {
 	require.Equal(t, "pending_capture", got.Booking.Status)
 	require.NoError(t, payments.Work(t.Context()))
 	require.Equal(t, "confirmed", decode[hold.Hold](t, shopper.do("GET", path, "")).Booking.Status)
+
+	bookingPath := "/api/bookings/" + got.Booking.ID.String()
+	res = shopper.do("GET", bookingPath, "")
+	require.Equal(t, http.StatusOK, res.Code)
+	bought := decode[booking.Booking](t, res)
+	require.Equal(t, "confirmed", bought.Status)
+	require.EqualValues(t, 10000, bought.TotalCents)
+	require.Equal(t, []booking.Seat{
+		{ID: seats[0], Section: "Floor", Row: "A", Number: 1},
+		{ID: seats[1], Section: "Floor", Row: "A", Number: 2},
+	}, bought.Seats)
+	requireError(t, other.do("GET", bookingPath, ""), http.StatusNotFound, "not_found")
+	requireError(t, shopper.do("GET", "/api/bookings/not-a-uuid", ""), http.StatusNotFound, "not_found")
 
 	requireError(t, shopper.do("POST", path+"/checkout", "", "Idempotency-Key: checkout-key"), http.StatusConflict, "already_booked")
 	requireError(t, shopper.do("DELETE", path, ""), http.StatusConflict, "already_booked")

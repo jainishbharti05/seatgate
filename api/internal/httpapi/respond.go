@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
@@ -72,6 +73,7 @@ var publicErrors = []struct {
 	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
 	{hold.ErrEventNotFound, errNotFound},
 	{hold.ErrNotFound, errNotFound},
+	{booking.ErrNotFound, errNotFound},
 	{idempotency.ErrUnknownUser, errUnauthenticated},
 	{hold.ErrInvalidSeats, invalidRequest("Pick at least one seat, and each seat only once.")},
 	{hold.ErrTooManySeats, newError(http.StatusUnprocessableEntity, "too_many_seats", "That is more seats than one person can hold.")},

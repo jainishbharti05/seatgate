@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"uuid"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/pb33f/libopenapi"
 	validator "github.com/pb33f/libopenapi-validator"
 	"github.com/stretchr/testify/require"
@@ -122,6 +124,32 @@ func TestUnknownRoutesUseTheErrorFormat(t *testing.T) {
 	res = httptest.NewRecorder()
 	api.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/api/events/"+demoEvent+"/seats", nil))
 	requireError(t, res, http.StatusMethodNotAllowed, "method_not_allowed")
+}
+
+// The other tests compare answers with docs/openapi.yaml. This one compares the
+// lists of endpoints, so neither side can have one that the other lacks.
+func TestEveryEndpointIsInTheOpenAPIFile(t *testing.T) {
+	routes, ok := newAPI(nil).(chi.Routes)
+	require.True(t, ok)
+	var built []string
+	require.NoError(t, chi.Walk(routes, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		built = append(built, method+" "+path)
+		return nil
+	}))
+
+	spec, err := os.ReadFile("../../../docs/openapi.yaml")
+	require.NoError(t, err)
+	doc, err := libopenapi.NewDocument(spec)
+	require.NoError(t, err)
+	model, err := doc.BuildV3Model()
+	require.NoError(t, err)
+	var described []string
+	for path, item := range model.Model.Paths.PathItems.FromOldest() {
+		for method := range item.GetOperations().FromOldest() {
+			described = append(described, strings.ToUpper(method)+" "+path)
+		}
+	}
+	require.ElementsMatch(t, described, built)
 }
 
 func TestHealthz(t *testing.T) {

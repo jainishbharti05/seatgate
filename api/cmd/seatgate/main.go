@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
@@ -232,6 +233,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Seats:       seats.hub,
 		Holds:       seats.holds,
 		Payments:    seats.payments,
+		Bookings:    booking.NewService(readPool),
 		Webhooks:    payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:        auth.NewService(readPool, cfg.SessionKey),
 		Admin:       auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
