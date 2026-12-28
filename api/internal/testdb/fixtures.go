@@ -55,6 +55,28 @@ func NewUsers(t *testing.T, pool *pgxpool.Pool, count int) []uuid.UUID {
 		SELECT array_agg(id) FROM new_users`, count)
 }
 
+// SellSeat sells a free seat to a new user, without going through a payment, and
+// returns the id of its ticket.
+func SellSeat(t *testing.T, pool *pgxpool.Pool, eventID uuid.UUID, seatID int64) (ticketID int64) {
+	t.Helper()
+	// The rows refer to each other, but foreign keys are checked at the end of a
+	// statement, so one is enough.
+	return QueryOne[int64](t, pool, `
+		WITH hold AS (
+			INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
+			VALUES ($1, $2, 'booked', $3, now()) RETURNING *
+		), claim AS (
+			INSERT INTO seat_claims (hold_id, seat_id) SELECT id, $4 FROM hold
+		), booking AS (
+			INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
+			SELECT id, event_id, user_id, 'confirmed', total_cents FROM hold RETURNING id
+		), sold AS (
+			INSERT INTO booking_seats (seat_id, booking_id) SELECT $4, id FROM booking
+		)
+		INSERT INTO tickets (seat_id, booking_id) SELECT $4, id FROM booking RETURNING id`,
+		eventID, NewUsers(t, pool, 1)[0], SeatPrice, seatID)
+}
+
 // RequireCleanAudits runs the queries that must never return a row.
 func RequireCleanAudits(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()

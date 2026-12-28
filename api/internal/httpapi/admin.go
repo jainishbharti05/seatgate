@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"uuid"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
@@ -144,4 +145,35 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, r, http.StatusOK, stats)
+}
+
+// scanTicket answers 200 also when someone must not get in, because the question
+// was answered. An error means that the gate still doesn't know.
+func (s *server) scanTicket(w http.ResponseWriter, r *http.Request) {
+	eventID, err := pathID(r, "event_id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	var body struct {
+		ID   uuid.UUID `json:"id"`
+		Code *string   `json:"code"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if body.ID == (uuid.UUID{}) || body.Code == nil {
+		s.writeError(w, r, invalidRequest("A scan needs an id and a code."))
+		return
+	}
+	answer, err := s.Gate.Scan(r.Context(), eventID, body.ID, *body.Code)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	// Not the code, because it would let someone in.
+	s.Logger.InfoContext(r.Context(), "ticket scanned", "request_id", requestID(r.Context()), "event_id", eventID, "result", answer.Result)
+	w.Header().Set("Cache-Control", "no-store")
+	s.writeJSON(w, r, http.StatusOK, answer)
 }

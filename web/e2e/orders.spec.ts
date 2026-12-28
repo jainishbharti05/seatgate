@@ -1,19 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
-import { booked, holdTwoSeats, payButton, soon } from "./buy";
+import { buyTwoSeats } from "./buy";
 import { deleteEvents, newEvent } from "./database";
 import { askForCode, codeField, codeFor, mailTo } from "./signIn";
 
 test.afterEach(deleteEvents);
-
-/** Buys two seats and returns the buyer's email. */
-async function buyTwoSeats(page: Page, eventId: string): Promise<string> {
-  const email = await holdTwoSeats(page, eventId);
-  await page.getByRole("button", { name: "Go to payment" }).click();
-  await payButton(page).click();
-  await expect(booked(page)).toBeVisible(soon);
-  return email;
-}
 
 /** What a scanner reads when it looks at this part of the screen. */
 async function scan(page: Page, what: Locator): Promise<string | undefined> {

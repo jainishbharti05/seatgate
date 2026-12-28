@@ -156,6 +156,12 @@ export type Stats = {
   revenue_cents: number;
 };
 
+/** What the gate says about a ticket. Only "admitted" lets someone in. */
+export type ScanAnswer =
+  | { result: "admitted" | "already_used"; seat: { section: string; row: string; number: number }; used_at: string }
+  | { result: "other_event"; /** Where the ticket belongs. */ event: Event }
+  | { result: "not_valid" };
+
 export type Checkout = { client_secret: string; amount_cents: number; expires_at: string };
 
 export class ApiError extends Error {
@@ -189,8 +195,8 @@ const LONGEST_WAIT_MS = 15_000;
 /**
  * Sends a request, and sends it again if no clear answer comes back or the
  * server says to come back later. That is safe for every call in this file:
- * creating a hold and starting checkout carry an idempotency key, a new event and
- * a sign-in code have their id, and most others have the same effect once or many
+ * creating a hold and starting checkout carry an idempotency key, a new event, a
+ * sign-in code and a scan at the gate have their id, and most others have the same effect once or many
  * times. Only a code for signing in works once. If that answer gets lost, the
  * visitor has to ask for a new code.
  */
@@ -289,5 +295,8 @@ export const api = {
   createEvent: (event: NewEvent) => request<Event>("POST", "/admin/events", event),
   setRate: (eventId: string, admitPerMinute: number) =>
     request<Event>("PATCH", `/admin/events/${id(eventId)}`, { admit_per_minute: admitPerMinute }),
+  /** The id is new each time a ticket is shown. With the same id, the same answer comes again. */
+  scanTicket: (eventId: string, scanId: string, code: string) =>
+    request<ScanAnswer>("POST", `/admin/events/${id(eventId)}/scans`, { id: scanId, code }),
   getStats: (eventId: string) => request<Stats>("GET", `/admin/events/${id(eventId)}/stats`),
 };

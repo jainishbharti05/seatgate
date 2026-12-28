@@ -48,6 +48,7 @@ export function AdminEvent({ eventId, explain }: { eventId: string; explain: (er
             {event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}. Sale starts {dayAndTime(event.sale_starts_at, event.time_zone)}.{" "}
             <a href={`/events/${event.id}`}>Seat map</a>
           </p>
+          <p><a className="link" href={`/admin/events/${event.id}/gate`}>Scan tickets at the entrance</a></p>
         </>
       )}
       {failure && <p className="card-error" role="alert">{failure}{stats && " These numbers are old."}</p>}

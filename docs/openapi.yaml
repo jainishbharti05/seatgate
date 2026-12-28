@@ -533,6 +533,38 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
         "429": {$ref: "#/components/responses/TooMany"}
+  /api/admin/events/{event_id}/scans:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    post:
+      tags: [admin]
+      operationId: scanTicket
+      summary: Scan a ticket at the entrance
+      description: |
+        Uses the ticket if it is valid for this event and unused. If many gates
+        scan one ticket at the same moment, one of them hears `admitted` and the
+        others `already_used`. A ticket that must not get in is not an error, so
+        only `result` says whether someone gets in.
+      security: [{admin: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, code]
+              properties:
+                id: {type: string, format: uuid, description: A new UUID each time a ticket is shown. Keep it when the answer is lost, and the same answer comes again.}
+                code: {type: string, description: "What the QR code says, or what someone typed. Spaces, dashes and lower case are fine."}
+      responses:
+        "200":
+          description: The decision
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/ScanAnswer"}}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /webhooks/stripe:
     post:
       tags: [system]
@@ -841,6 +873,26 @@ components:
         total_cents: {type: integer, format: int64}
         currency: {type: string, const: usd}
         created_at: {type: string, format: date-time}
+    ScanAnswer:
+      type: object
+      required: [result]
+      properties:
+        result:
+          type: string
+          enum: [admitted, already_used, other_event, not_valid]
+          description: Only `admitted` lets someone in. `not_valid` means that no paid ticket has this code.
+        seat:
+          type: object
+          description: For `admitted` and `already_used`
+          required: [section, row, number]
+          properties:
+            section: {type: string}
+            row: {type: string}
+            number: {type: integer}
+        used_at: {type: string, format: date-time, description: "When the ticket was used, for `admitted` and `already_used`"}
+        event:
+          description: Where the ticket belongs, for `other_event`
+          $ref: "#/components/schemas/Event"
     NewEvent:
       type: object
       description: |

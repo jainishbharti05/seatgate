@@ -3,14 +3,15 @@ import { AdminEvent } from "./AdminEvent";
 import { AdminEvents } from "./AdminEvents";
 import { api, ApiError } from "./api";
 import { Bar } from "./Bar";
+import { Gate } from "./Gate";
 
 const isSignedOut = (error: unknown) => error instanceof ApiError && error.status === 401;
 
 export const messageOf = (error: unknown) =>
   error instanceof ApiError ? error.message : "The service is not answering. Try again in a moment.";
 
-/** /admin has all events, and /admin/events/{id} one of them. */
-export default function AdminPage({ eventId }: { eventId: string | undefined }) {
+/** /admin has all events, /admin/events/{id} one of them, and /admin/events/{id}/gate scans its tickets. */
+export default function AdminPage({ eventId, gate }: { eventId: string | undefined; gate: boolean }) {
   const [signedIn, setSignedIn] = useState<boolean>();
   const [failure, setFailure] = useState("");
 
@@ -41,7 +42,8 @@ export default function AdminPage({ eventId }: { eventId: string | undefined }) 
       <main className="page admin">
         {failure && <p role="alert">{failure}</p>}
         {signedIn === false && <SignIn onSignedIn={() => (setFailure(""), setSignedIn(true))} />}
-        {signedIn && (eventId ? <AdminEvent eventId={eventId} explain={explain} /> : <AdminEvents explain={explain} />)}
+        {signedIn && !eventId && <AdminEvents explain={explain} />}
+        {signedIn && eventId && (gate ? <Gate eventId={eventId} explain={explain} /> : <AdminEvent eventId={eventId} explain={explain} />)}
       </main>
     </>
   );

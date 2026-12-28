@@ -32,6 +32,7 @@ seatgate/
       hold/               create, release and expire holds
       booking/            reads what someone has bought, and writes the email with the tickets
       ticket/             the signed code on a ticket, as text and as a QR code
+      gate/               scans tickets at the entrance, each one once
       payment/            checkout, confirm, capture, cancel, webhook inbox, audit
       waitroom/           Lua scripts, tickets, admission tokens
       seatmap/            snapshot loop and server-sent events

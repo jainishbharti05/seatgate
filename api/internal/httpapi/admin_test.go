@@ -15,9 +15,11 @@ import (
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/gate"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/ticket"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -33,13 +35,15 @@ func newAdmin(t *testing.T) *auth.Admin {
 	return auth.NewAdmin("admin", hash, []byte("a key that only this test file uses"))
 }
 
+var ticketCodes = ticket.NewCodes([]byte("a ticket key that only this package uses"))
+
 // office returns someone who is not signed in yet, at an api with an admin.
 func office(t *testing.T, pool *pgxpool.Pool, rdb *redis.Client) *client {
 	logger := slog.New(slog.DiscardHandler)
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
 		Logger: logger, Events: event.NewService(pool), Admin: newAdmin(t), SecureCookies: true,
 		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
-		Queue: waitroom.NewRoom(rdb, pool, tokens, logger),
+		Queue: waitroom.NewRoom(rdb, pool, tokens, logger), Gate: gate.NewService(pool, ticketCodes),
 	})}
 }
 
@@ -82,6 +86,7 @@ func TestOnlyTheAdminReachesTheAdminEndpoints(t *testing.T) {
 	for _, request := range [][3]string{
 		{"GET", adminSession}, {"DELETE", adminSession},
 		{"POST", "/api/admin/events", newEventBody(uuid.New())}, {"PATCH", one, `{"admit_per_minute":1}`}, {"GET", one + "/stats"},
+		{"POST", one + "/scans", `{"id":"` + uuid.New().String() + `","code":"0"}`},
 	} {
 		requireError(t, c.do(request[0], request[1], request[2]), http.StatusUnauthorized, "unauthenticated")
 	}
