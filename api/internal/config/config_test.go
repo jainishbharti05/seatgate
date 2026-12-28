@@ -21,7 +21,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
 		DatabaseURL: "postgres://x", HTTPAddr: ":8080", LogLevel: slog.LevelInfo, SecureCookies: true,
-		IPLimitPerMinute: 1200, SignInLimitPerMinute: 60,
+		IPLimitPerMinute: 1200, SignInLimitPerMinute: 60, TraceRatio: 1,
 	}, cfg)
 }
 
@@ -33,6 +33,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
+		"METRICS_ADDR": ":9464", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318", "TRACE_RATIO": "0.05",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -42,6 +43,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
 		AdminUsername: "boss", AdminPasswordHash: []byte(bcryptHash),
+		MetricsAddr: ":9464", TracesEndpoint: "http://localhost:4318", TraceRatio: 0.05,
 	}, cfg)
 }
 
@@ -49,7 +51,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := config.Load(env(map[string]string{
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
-		"ADMIN_PASSWORD_HASH": "my password",
+		"ADMIN_PASSWORD_HASH": "my password", "OTEL_EXPORTER_OTLP_ENDPOINT": "localhost:4318", "TRACE_RATIO": "5",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
@@ -59,6 +61,8 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "IP_LIMIT_PER_MINUTE")
 	require.ErrorContains(t, err, "SIGN_IN_LIMIT_PER_MINUTE")
 	require.ErrorContains(t, err, "ADMIN_USERNAME")
+	require.ErrorContains(t, err, "OTEL_EXPORTER_OTLP_ENDPOINT")
+	require.ErrorContains(t, err, "TRACE_RATIO")
 	require.ErrorContains(t, err, "ADMIN_PASSWORD_HASH")
 	require.NotContains(t, err.Error(), "my password")
 }

@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. Traces, metrics and alerts come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. Traces, metrics and [alerts](docs/ARCHITECTURE.md#observability) show how it is doing. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -15,6 +15,8 @@ make up seed
 Then open <http://localhost:8080/events/00000000-0000-4000-8000-000000000001>. Open it in a second browser too, and hold a seat in one of them.
 
 The admin page is at <http://localhost:8080/admin>. The name is `admin` and the password is `seatgate`. This works because everything here is reachable only from your own machine. `.env.example` says how to set another one for `make up-stripe`.
+
+`make up OBSERVE=1` also starts a [dashboard](http://localhost:3000), [alerts](http://localhost:9090/alerts) and [traces](http://localhost:16686). It needs ports 3000, 9090 and 16686. `make up` without it stops them again.
 
 Sign-in asks for an email and nothing else, so **anyone can sign in as anyone**. That is fine for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
 
@@ -53,6 +55,8 @@ Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to 
 `make load-sale` sends the same crowd, but the event has a lobby and lets in 1,500 people a minute, so everyone waits in line. It also checks that nobody was let in faster than that. It takes about 2 to 4 minutes.
 
 `make load-limits` sends far too many requests from one account and one address, and checks that they get 429 with `Retry-After` while others can still buy. It also pauses Postgres and stops Redis. It takes about a minute.
+
+`make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 

@@ -28,7 +28,9 @@ func (s *Service) Audit(ctx context.Context) (problems int, err error) {
 	if err != nil {
 		return 0, fmt.Errorf("audit stripe: %w", err)
 	}
-	return inDatabase + atStripe, nil
+	problems = inDatabase + atStripe
+	auditViolations.Record(ctx, int64(problems))
+	return problems, nil
 }
 
 func (s *Service) auditDatabase(ctx context.Context) (problems int, err error) {
@@ -37,28 +39,28 @@ func (s *Service) auditDatabase(ctx context.Context) (problems int, err error) {
 		return 0, err
 	}
 	for _, row := range soldTwice {
-		s.logger.Error("audit: seat sold twice", "seat_id", row.SeatID, "times", row.TimesSold)
+		s.logger.ErrorContext(ctx, "audit: seat sold twice", "seat_id", row.SeatID, "times", row.TimesSold)
 	}
 	drift, err := s.queries.AuditClaimDrift(ctx)
 	if err != nil {
 		return 0, err
 	}
 	for _, row := range drift {
-		s.logger.Error("audit: claim disagrees with its hold", "hold_id", row.HoldID, "seat_id", row.SeatID, "live", row.Live, "hold_status", row.Status)
+		s.logger.ErrorContext(ctx, "audit: claim disagrees with its hold", "hold_id", row.HoldID, "seat_id", row.SeatID, "live", row.Live, "hold_status", row.Status)
 	}
 	mismatch, err := s.queries.AuditBookingMismatch(ctx)
 	if err != nil {
 		return 0, err
 	}
 	for _, row := range mismatch {
-		s.logger.Error("audit: booking has other seats than its hold", "booking_id", row.ID, "hold_id", row.HoldID)
+		s.logger.ErrorContext(ctx, "audit: booking has other seats than its hold", "booking_id", row.ID, "hold_id", row.HoldID)
 	}
 	unbooked, err := s.queries.AuditCapturedWithoutBooking(ctx)
 	if err != nil {
 		return 0, err
 	}
 	for _, row := range unbooked {
-		s.logger.Error("audit: payment captured without a booking", "payment_id", row.ID, "provider_ref", row.ProviderRef)
+		s.logger.ErrorContext(ctx, "audit: payment captured without a booking", "payment_id", row.ID, "provider_ref", row.ProviderRef)
 	}
 	return len(soldTwice) + len(drift) + len(mismatch) + len(unbooked), nil
 }
@@ -94,7 +96,7 @@ func (s *Service) auditStripe(ctx context.Context) (problems int, err error) {
 	if len(unknown) > 0 {
 		// Another database can use the same sandbox, or this one is new. A
 		// refund here could take away a booking that is fine.
-		s.logger.Warn("audit: paid PaymentIntents that this database doesn't know, left alone", "provider_refs", unknown)
+		s.logger.WarnContext(ctx, "audit: paid PaymentIntents that this database doesn't know, left alone", "provider_refs", unknown)
 	}
 	return problems, nil
 }
@@ -114,6 +116,6 @@ func (s *Service) refundUnbooked(ctx context.Context, pi paidIntent, p store.Pay
 			return false, err
 		}
 	}
-	s.logger.Error("audit: money was taken without a booking, refunding", "payment_id", p.ID, "provider_ref", pi.ID, "status", p.Status)
+	s.logger.ErrorContext(ctx, "audit: money was taken without a booking, refunding", "payment_id", p.ID, "provider_ref", pi.ID, "status", p.Status)
 	return true, nil
 }

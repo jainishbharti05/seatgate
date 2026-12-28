@@ -41,6 +41,21 @@ That is slower than the day 8 numbers above, by about a millisecond in the middl
 
 All shoppers share the address of k6, so the limits per address are raised to a million for these runs. The limit per account stays, and in `sale` no shopper reached it. That was not counted in `spike`. `make load-limits` tests the normal limits. It checks answers and publishes no latencies.
 
+## Day 11: what traces and metrics cost
+
+`sale` with 2,000 shoppers on the same cloud machine, one run each on 2026-12-28, commit d99ae0d. With `OBSERVE=1`, Jaeger, Prometheus and Grafana share the machine, and 5% of the requests are traced.
+
+| | Without | With `OBSERVE=1` |
+| --- | --- | --- |
+| Seats sold twice | **0** | **0** |
+| Seats sold | 500 | 500 |
+| Server errors | 0 of 63,306 requests | 0 of 63,837 requests |
+| Hold seats, p50 / p95 / p99 | 3.1 / 10.0 / 18 ms | 3.8 / 11.2 / 26 ms |
+| Load the seat map, p50 / p95 / p99 | 2.7 / 8.3 / 16 ms | 4.1 / 27 / 56 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | 1.0 / 3.1 / 6.9 ms | 1.2 / 4.5 / 16 ms |
+
+Holds and the line stay far below their goals. Loading the seat map is slower at the 95th percentile, when everyone arrives at once. One run each can't say how much of that is the measuring itself and how much is three more programs on 4 CPUs.
+
 ## Day 6, `spike`: everyone at once, no waiting room
 
 2026-12-27, one run each. All shoppers arrive within 10 seconds and want one of 500 seats. Each machine ran everything, including k6, so latency on separate machines would differ.

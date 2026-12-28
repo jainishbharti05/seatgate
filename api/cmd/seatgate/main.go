@@ -18,7 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
@@ -26,10 +30,12 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
+	"github.com/jainishbharti05/seatgate/api/internal/monitor"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/telemetry"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
@@ -74,7 +80,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := slog.New(telemetry.LogTraceIDs(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: cfg.LogLevel})))
 
 	switch args[0] {
 	case "migrate":
@@ -95,7 +101,12 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	); err != nil {
 		return err
 	}
-	pool, err := store.NewPool(ctx, cfg.DatabaseURL, workerPoolSize)
+	stopTelemetry, err := startTelemetry(ctx, "seatgate-worker", cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer stopTelemetry()
+	pool, err := newPool(ctx, cfg, "worker", workerPoolSize)
 	if err != nil {
 		return err
 	}
@@ -158,14 +169,19 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	); err != nil {
 		return err
 	}
+	stopTelemetry, err := startTelemetry(ctx, "seatgate-api", cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer stopTelemetry()
 	// Separate pools, so people looking at the seat map can't use up the
 	// connections that bookings need.
-	bookingPool, err := store.NewPool(ctx, cfg.DatabaseURL, bookingPoolSize)
+	bookingPool, err := newPool(ctx, cfg, "booking", bookingPoolSize)
 	if err != nil {
 		return err
 	}
 	defer bookingPool.Close()
-	readPool, err := store.NewPool(ctx, cfg.DatabaseURL, readPoolSize)
+	readPool, err := newPool(ctx, cfg, "read", readPoolSize)
 	if err != nil {
 		return err
 	}
@@ -176,23 +192,38 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer rdb.Close()
 	tokens := waitroom.NewTokens(cfg.TokenKey)
+	// With the booking pool, because joining must not wait behind the seat map.
+	// It reads each event once every few seconds.
+	room := waitroom.NewRoom(rdb, bookingPool, tokens, logger)
+
+	if cfg.MetricsAddr != "" {
+		// Its own connection, so the metrics still arrive when the others are busy.
+		monitorPool, err := newPool(ctx, cfg, "monitor", 1)
+		if err != nil {
+			return err
+		}
+		defer monitorPool.Close()
+		stopMonitor, err := monitor.Start(monitorPool, room, logger)
+		if err != nil {
+			return err
+		}
+		defer stopMonitor()
+	}
 
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}
 	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
-		Logger:   logger,
-		Events:   event.NewService(readPool),
-		Seats:    seatmap.NewHub(ctx, readPool, logger),
-		Holds:    hold.NewService(bookingPool),
-		Payments: payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
-		Webhooks: payment.NewInbox(readPool, cfg.StripeWebhookSecret),
-		Auth:     auth.NewService(readPool, cfg.SessionKey),
-		Admin:    auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
-		// With the booking pool, because joining must not wait behind the seat
-		// map. It reads each event once every few seconds.
-		Queue:       waitroom.NewRoom(rdb, bookingPool, tokens, logger),
+		Logger:      logger,
+		Events:      event.NewService(readPool),
+		Seats:       seatmap.NewHub(ctx, readPool, logger),
+		Holds:       hold.NewService(bookingPool),
+		Payments:    payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
+		Webhooks:    payment.NewInbox(readPool, cfg.StripeWebhookSecret),
+		Auth:        auth.NewService(readPool, cfg.SessionKey),
+		Admin:       auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
+		Queue:       room,
 		Admissions:  tokens,
 		RateLimiter: ratelimit.New(rdb, logger),
 		Limits: httpapi.Limits{
@@ -221,9 +252,37 @@ func required(name string, set bool) error {
 	return fmt.Errorf("%s is required", name)
 }
 
+func startTelemetry(ctx context.Context, service string, cfg config.Config, logger *slog.Logger) (stop func(), err error) {
+	return telemetry.Start(ctx, telemetry.Config{
+		Service: service, TracesEndpoint: cfg.TracesEndpoint, TraceRatio: cfg.TraceRatio, MetricsAddr: cfg.MetricsAddr,
+	}, logger)
+}
+
+// newPool also publishes how busy the pool is, under its name.
+func newPool(ctx context.Context, cfg config.Config, name string, maxConns int32) (*pgxpool.Pool, error) {
+	pool, err := store.NewPool(ctx, cfg.DatabaseURL, maxConns)
+	if err != nil {
+		return nil, err
+	}
+	if err := otelpgx.RecordStats(pool, otelpgx.WithStatsAttributes(attribute.String("pool", name))); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("measure pool %s: %w", name, err)
+	}
+	return pool, nil
+}
+
 func connectRedis(cfg config.Config, logger *slog.Logger) (*redis.Client, error) {
 	redis.SetLogger(redisLogger{logger})
-	return waitroom.Connect(cfg.RedisURL)
+	rdb, err := waitroom.Connect(cfg.RedisURL)
+	if err != nil {
+		return nil, err
+	}
+	// Without the statements, because they have addresses and user ids in them.
+	err = redisotel.InstrumentTracing(rdb, redisotel.WithDBStatement(false), redisotel.WithCallerEnabled(false), redisotel.WithDialFilter(true))
+	if err != nil {
+		return nil, errors.Join(err, rdb.Close())
+	}
+	return rdb, nil
 }
 
 // redisLogger turns the messages of the Redis library into our log format. They

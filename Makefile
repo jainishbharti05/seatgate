@@ -1,21 +1,25 @@
 # Run `make` to list the commands.
 .DEFAULT_GOAL := help
-COMPOSE := docker compose -f deploy/compose.yaml
+# OBSERVE=1 adds Jaeger, Prometheus and Grafana to any command that starts SeatGate.
+COMPOSE := docker compose -f deploy/compose.yaml $(if $(OBSERVE),-f deploy/compose.observability.yaml)
+export OBSERVERS := $(if $(OBSERVE),jaeger prometheus grafana)
 SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
 GITLEAKS := docker run --rm -v "$(CURDIR):/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner
 export STRIPE_CLI_VERSION := v1.57.0
 STRIPE_CLI := stripe/stripe-cli:$(STRIPE_CLI_VERSION)
 # A value from .env, without the quotes that some people put around it.
 from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
+SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser load-spike load-sale load-limits lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: ## Build and start everything on localhost:8080
-	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay
+up: ## Build and start everything on localhost:8080, OBSERVE=1 adds traces, metrics and alerts
+	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay $(OBSERVERS)
+	@$(SHOW_OBSERVERS)
 
 # The CLI gives the same webhook secret every time for one Stripe account.
 up-stripe: .env ## The same, but pay in the Stripe sandbox with the keys from .env
@@ -23,7 +27,8 @@ up-stripe: .env ## The same, but pay in the Stripe sandbox with the keys from .e
 	STRIPE_WEBHOOK_SECRET=$$(docker run --rm -e STRIPE_API_KEY $(STRIPE_CLI) listen --print-secret) || \
 		{ echo "The Stripe CLI failed. Check STRIPE_SECRET_KEY in .env."; exit 1; }; \
 	export STRIPE_WEBHOOK_SECRET; \
-	$(COMPOSE) -f deploy/compose.stripe.yaml --env-file .env up --build --detach --wait --remove-orphans web worker redis stripe
+	$(COMPOSE) -f deploy/compose.stripe.yaml --env-file .env up --build --detach --wait --remove-orphans web worker redis stripe $(OBSERVERS)
+	@$(SHOW_OBSERVERS)
 
 .env:
 	@echo "Copy .env.example to .env and put your Stripe sandbox keys in it."; exit 1
@@ -74,6 +79,12 @@ web: web/node_modules ## Run the web app on localhost:5173 and reload it on chan
 test-browser: web/node_modules ## Hold and buy seats in real browsers (needs Node and `make up`)
 	@test -n "$$CHROMIUM_PATH" || (cd web && npx playwright install chromium)
 	cd web && npm run typecheck && npm run test:browser
+
+test-alerts: ## Test the alert rules with made-up numbers (needs Docker)
+	docker run --rm -v "$(CURDIR)/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts.test.yml
+
+check-alert: ## Day 11 check: a hold is one trace, and stopping the worker fires an alert (needs `make up OBSERVE=1`)
+	COMPOSE="docker compose -f deploy/compose.yaml -f deploy/compose.observability.yaml" sh deploy/prometheus/check-alert.sh
 
 load-spike: ## Day 6 check: a crowd buys 500 seats at once, SHOPPERS=1000 of them (needs Docker)
 	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh spike

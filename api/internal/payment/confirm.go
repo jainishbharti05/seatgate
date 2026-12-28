@@ -6,14 +6,18 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 )
 
 // apply acts on what Stripe says about a PaymentIntent. It doesn't matter if
 // the news comes from a webhook or from asking, how often, or in which order,
-// because the locked hold decides what happens.
-func (s *Service) apply(ctx context.Context, pi intent) error {
+// because the locked hold decides what happens. The source is only for
+// the metrics.
+func (s *Service) apply(ctx context.Context, pi intent, source string) error {
 	var authorized int64
 	switch pi.Status {
 	case intentAuthorized:
@@ -24,27 +28,30 @@ func (s *Service) apply(ctx context.Context, pi intent) error {
 		return nil // the shopper hasn't paid yet
 	}
 
+	booked := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// The sweeper, a user who cancels and a second webhook all need this
 		// lock too. One goes first, and the others see the new status.
 		h, err := q.LockHoldForPayment(ctx, &pi.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			s.logger.Warn("payment for an unknown PaymentIntent", "provider_ref", pi.ID)
+			s.logger.WarnContext(ctx, "payment for an unknown PaymentIntent", "provider_ref", pi.ID)
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		trace.SpanFromContext(ctx).SetAttributes(paymentIDAttr(h.PaymentID), holdIDAttr(h.ID))
 		switch h.Status {
 		case "paying":
 			// Even if the time has just run out: the seats are still ours.
 			if authorized != h.TotalCents || pi.Currency != currency {
-				s.logger.Error("wrong amount authorized, canceling",
+				s.logger.ErrorContext(ctx, "wrong amount authorized, canceling",
 					"hold_id", h.ID, "provider_ref", pi.ID, "want_cents", h.TotalCents, "got_cents", authorized, "currency", pi.Currency)
 				_, err := q.ReleaseHold(ctx, store.ReleaseHoldParams{HoldID: h.ID, UserID: h.UserID})
 				return err
 			}
+			booked = true
 			return book(ctx, q, h)
 		case "booked":
 			return nil // heard before
@@ -54,12 +61,15 @@ func (s *Service) apply(ctx context.Context, pi intent) error {
 			_, err := q.MarkCancelPending(ctx, h.ID)
 			return err
 		default:
-			s.logger.Error("payment for a hold that never started checkout", "hold_id", h.ID, "status", h.Status)
+			s.logger.ErrorContext(ctx, "payment for a hold that never started checkout", "hold_id", h.ID, "status", h.Status)
 			return nil
 		}
 	})
 	if err != nil {
 		return fmt.Errorf("confirm payment: %w", err)
+	}
+	if booked { // counted only now, after the commit
+		bookings.Add(ctx, 1, metric.WithAttributes(attribute.String("source", source)))
 	}
 	return nil
 }

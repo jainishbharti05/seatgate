@@ -23,6 +23,7 @@ jobs:
           cache-dependency-path: api/go.sum
       - run: make lint
       - run: make test
+      - run: make test-alerts
 
   # The same commands a person runs after cloning.
   acceptance:
@@ -44,6 +45,17 @@ jobs:
       - run: make load-limits
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs
+
+  # Stops the worker and waits for the alert, which takes some minutes.
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: make up OBSERVE=1
+      - run: make check-alert
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml -f deploy/compose.observability.yaml logs
 
   secrets:
     runs-on: ubuntu-latest

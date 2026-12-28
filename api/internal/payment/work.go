@@ -42,7 +42,9 @@ func (s *Service) Work(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) step(ctx context.Context, p store.Payment) error {
+func (s *Service) step(ctx context.Context, p store.Payment) (err error) {
+	ctx, span := startSpan(ctx, "payment "+p.Status, paymentIDAttr(p.ID), holdIDAttr(p.HoldID))
+	defer func() { endSpan(span, err) }()
 	switch p.Status {
 	case statusCreating:
 		_, err := s.createIntent(ctx, p)
@@ -53,7 +55,7 @@ func (s *Service) step(ctx context.Context, p store.Payment) error {
 		if err != nil {
 			return err
 		}
-		return s.apply(ctx, pi)
+		return s.apply(ctx, pi, "polling")
 	case statusCapturePending:
 		return s.finishCapture(ctx, p)
 	case statusCancelPending:
@@ -120,7 +122,8 @@ func (s *Service) failCapture(ctx context.Context, p store.Payment, pi intent) e
 	if err != nil {
 		return fmt.Errorf("give up capture: %w", err)
 	}
-	s.logger.Error("capture refused for good, seats released", "payment_id", p.ID, "hold_id", p.HoldID, "intent_status", pi.Status)
+	capturesRefused.Add(ctx, 1)
+	s.logger.ErrorContext(ctx, "capture refused for good, seats released", "payment_id", p.ID, "hold_id", p.HoldID, "intent_status", pi.Status)
 	return nil
 }
 
@@ -140,7 +143,7 @@ func (s *Service) finishCancel(ctx context.Context, p store.Payment) error {
 		_, err := s.queries.MarkCanceled(ctx, p.ID)
 		return err
 	case intentPaid:
-		s.logger.Error("money was taken without a booking, refunding", "payment_id", p.ID, "hold_id", p.HoldID)
+		s.logger.ErrorContext(ctx, "money was taken without a booking, refunding", "payment_id", p.ID, "hold_id", p.HoldID)
 		_, err := s.queries.MarkRefundPending(ctx, p.ID)
 		return err
 	default:

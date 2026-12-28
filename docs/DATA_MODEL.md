@@ -372,7 +372,7 @@ Runs when a webhook or the payment worker learns that Stripe has authorized the 
 
 ```sql
 -- name: LockHoldForPayment :one
-SELECT h.id, h.status, h.event_id, h.user_id, h.total_cents
+SELECT h.id, h.status, h.user_id, h.total_cents, p.id AS payment_id
 FROM payments p JOIN holds h ON h.id = p.hold_id
 WHERE p.provider_ref = @provider_ref
 FOR UPDATE OF h;

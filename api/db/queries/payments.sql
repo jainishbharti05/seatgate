@@ -37,7 +37,7 @@ SET provider_ref = @provider_ref, status = 'cancel_pending', next_attempt_at = n
 WHERE id = @id AND provider_ref IS NULL AND status IN ('cancel_pending', 'canceled');
 
 -- name: LockHoldForPayment :one
-SELECT h.id, h.status, h.user_id, h.total_cents
+SELECT h.id, h.status, h.user_id, h.total_cents, p.id AS payment_id
 FROM payments p JOIN holds h ON h.id = p.hold_id
 WHERE p.provider_ref = @provider_ref
 FOR UPDATE OF h;

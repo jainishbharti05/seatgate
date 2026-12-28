@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -34,6 +35,10 @@ type Config struct {
 	// them, because all their shoppers share one address.
 	IPLimitPerMinute     int
 	SignInLimitPerMinute int
+	// Where to serve metrics and send traces. Empty means neither.
+	MetricsAddr    string
+	TracesEndpoint string
+	TraceRatio     float64 // the share of traces to keep, from 0 to 1
 }
 
 const minKeyLength = 32
@@ -51,6 +56,10 @@ func Load(getenv func(string) string) (Config, error) {
 		StripeSecretKey:     getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeAPIBase:       getenv("STRIPE_API_BASE"),
+
+		MetricsAddr:    getenv("METRICS_ADDR"),
+		TracesEndpoint: getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), // OpenTelemetry's usual name
+		TraceRatio:     1,
 	}
 	var errs []error
 	if cfg.DatabaseURL == "" {
@@ -104,6 +113,18 @@ func Load(getenv func(string) string) (Config, error) {
 	// Generous, because a whole office or a phone network can share one address.
 	cfg.IPLimitPerMinute = readLimit("IP_LIMIT_PER_MINUTE", 1200)
 	cfg.SignInLimitPerMinute = readLimit("SIGN_IN_LIMIT_PER_MINUTE", 60)
+	if endpoint := cfg.TracesEndpoint; endpoint != "" {
+		if u, err := url.Parse(endpoint); err != nil || u.Host == "" {
+			errs = append(errs, errors.New("OTEL_EXPORTER_OTLP_ENDPOINT must be a URL such as http://localhost:4318"))
+		}
+	}
+	if text := getenv("TRACE_RATIO"); text != "" {
+		ratio, err := strconv.ParseFloat(text, 64)
+		if err != nil || !(ratio >= 0 && ratio <= 1) { // written this way, it refuses NaN too
+			errs = append(errs, errors.New("TRACE_RATIO must be a number from 0 to 1"))
+		}
+		cfg.TraceRatio = ratio
+	}
 	// The message leaves the key out, because it could be a live one.
 	if key := cfg.StripeSecretKey; key != "" && !strings.HasPrefix(key, "sk_test_") && !strings.HasPrefix(key, "rk_test_") {
 		errs = append(errs, errors.New("STRIPE_SECRET_KEY must start with sk_test_ or rk_test_, live keys are refused"))

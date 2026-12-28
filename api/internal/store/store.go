@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver for database/sql, which goose needs
 	"github.com/pressly/goose/v3"
@@ -26,7 +28,20 @@ func NewPool(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	cfg.MaxConns = maxConns
+	// The text of a query has no values in it, only $1 and so on.
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithSpanNameFunc(queryName), otelpgx.WithDisableConnectionDetailsInAttributes())
 	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// queryName finds the name in "-- name: LockSeats :many", with which sqlc starts
+// every query. Others, such as "begin", are short enough to be their own name.
+func queryName(sql string) string {
+	rest, ok := strings.CutPrefix(sql, "-- name: ")
+	if !ok {
+		return sql
+	}
+	name, _, _ := strings.Cut(rest, " ")
+	return name
 }
 
 // Migrate applies all pending migrations. A Postgres advisory lock lets only

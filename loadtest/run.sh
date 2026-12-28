@@ -15,6 +15,8 @@ COMMIT=$(git rev-parse --short HEAD)
 git diff --quiet HEAD || COMMIT="$COMMIT with changes"
 MACHINE="$(docker info --format '{{.OperatingSystem}}, {{.Architecture}}, {{.NCPU}} CPUs') and $(docker info --format '{{.MemTotal}}' | awk '{printf "%.0f GB", $1 / 1024 ^ 3}') for Docker"
 export COMMIT MACHINE SCENARIO="$scenario"
+# With OBSERVE=1, a twentieth of the requests is enough to look at.
+export TRACE_RATIO="${TRACE_RATIO:-0.05}"
 
 if [ "$scenario" = limits ]; then
     # The normal limits, and no declined cards that would need a second try.
@@ -22,7 +24,7 @@ if [ "$scenario" = limits ]; then
 fi
 
 echo "Starting SeatGate with its own database for load tests"
-$compose up --build --detach --wait --remove-orphans --quiet-pull web worker redis fakepay
+$compose up --build --detach --wait --remove-orphans --quiet-pull web worker redis fakepay ${OBSERVERS:-}
 # If the api containers were just replaced, nginx can know none of them for some
 # seconds, and that would count as server errors. Starting again, it asks at once.
 $compose restart web

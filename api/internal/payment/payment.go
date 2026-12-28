@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
@@ -55,6 +57,8 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool, stripe *Stripe, logger *slog.Logger) *Service {
+	// Prometheus notices the first one only if the counter was 0 before.
+	capturesRefused.Add(context.Background(), 0)
 	return &Service{pool: pool, queries: store.New(pool), stripe: stripe, logger: logger}
 }
 
@@ -126,7 +130,9 @@ func start(ctx context.Context, q *store.Queries, userID, holdID uuid.UUID) (sta
 
 // clientSecret returns the secret of the payment's one PaymentIntent, and
 // creates that first if it doesn't exist yet.
-func (s *Service) clientSecret(ctx context.Context, paymentID uuid.UUID) (string, error) {
+func (s *Service) clientSecret(ctx context.Context, paymentID uuid.UUID) (secret string, err error) {
+	ctx, span := startSpan(ctx, "start payment", paymentIDAttr(paymentID))
+	defer func() { endSpan(span, err) }()
 	p, err := s.queries.GetPayment(ctx, paymentID)
 	if err != nil {
 		return "", err
@@ -186,7 +192,8 @@ func (s *Service) createIntent(ctx context.Context, p store.Payment) (intent, er
 
 // recordFailure makes the payment due again soon.
 func (s *Service) recordFailure(ctx context.Context, p store.Payment, cause error) {
-	s.logger.Warn("payment step failed", "payment_id", p.ID, "status", p.Status, "attempts", p.Attempts, "error", cause)
+	stepFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("status", p.Status)))
+	s.logger.WarnContext(ctx, "payment step failed", "payment_id", p.ID, "status", p.Status, "attempts", p.Attempts, "error", cause)
 	message := cause.Error()
 	// Even if the shopper has closed the page and ctx is canceled.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -196,6 +203,6 @@ func (s *Service) recordFailure(ctx context.Context, p store.Payment, cause erro
 	})
 	if err != nil {
 		// The lease runs out by itself, so this only costs time.
-		s.logger.Error("record payment failure", "payment_id", p.ID, "error", err)
+		s.logger.ErrorContext(ctx, "record payment failure", "payment_id", p.ID, "error", err)
 	}
 }

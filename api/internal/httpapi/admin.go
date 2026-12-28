@@ -38,7 +38,7 @@ func (s *server) createAdminSession(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := s.Admin.SignIn(body.Username, body.Password)
 	if err != nil {
-		s.Logger.Warn("admin sign-in refused", "request_id", requestID(r.Context()), "address", clientAddress(r))
+		s.Logger.WarnContext(r.Context(), "admin sign-in refused", "request_id", requestID(r.Context()), "address", clientAddress(r))
 		s.writeError(w, r, err)
 		return
 	}
@@ -108,7 +108,7 @@ func (s *server) updateEvent(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	s.Logger.Info("admission rate changed", "request_id", requestID(r.Context()), "event_id", eventID, "admit_per_minute", e.AdmitPerMinute)
+	s.Logger.InfoContext(r.Context(), "admission rate changed", "request_id", requestID(r.Context()), "event_id", eventID, "admit_per_minute", e.AdmitPerMinute)
 	s.writeJSON(w, r, http.StatusOK, e)
 }
 

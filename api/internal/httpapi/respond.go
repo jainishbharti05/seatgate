@@ -142,12 +142,15 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	id := requestID(r.Context())
 	if errors.Is(r.Context().Err(), context.Canceled) {
 		// The client went away, so nobody will read an answer.
-		s.Logger.Debug("client disconnected", "request_id", id)
+		s.Logger.DebugContext(r.Context(), "client disconnected", "request_id", id)
 		return
 	}
 	e := toAPIError(err)
+	if code, ok := r.Context().Value(errorCodeKey{}).(*string); ok {
+		*code = e.code
+	}
 	if e.status >= http.StatusInternalServerError {
-		s.Logger.Error("request failed", "request_id", id, "error", err)
+		s.Logger.ErrorContext(r.Context(), "request failed", "request_id", id, "error", err)
 	}
 	if e.retryAfter > 0 {
 		seconds := (e.retryAfter + time.Second - 1) / time.Second // rounded up
@@ -177,6 +180,6 @@ func (s *server) writeJSON(w http.ResponseWriter, r *http.Request, status int, b
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		s.Logger.Warn("write response", "request_id", requestID(r.Context()), "error", err)
+		s.Logger.WarnContext(r.Context(), "write response", "request_id", requestID(r.Context()), "error", err)
 	}
 }

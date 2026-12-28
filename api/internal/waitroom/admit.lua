@@ -28,6 +28,7 @@ local function admit(now, sale_start, rate, ttl, grace, limit)
     end
   end
   redis.call('HSET', KEYS[4], 'tokens', tostring(tokens), 'ts', tostring(now))
+  if admitted > 0 then redis.call('HINCRBY', KEYS[4], 'total', admitted) end -- for the metrics
   return admitted
 end
 

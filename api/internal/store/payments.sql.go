@@ -219,7 +219,7 @@ func (q *Queries) LockHold(ctx context.Context, holdID uuid.UUID) (uuid.UUID, er
 }
 
 const lockHoldForPayment = `-- name: LockHoldForPayment :one
-SELECT h.id, h.status, h.user_id, h.total_cents
+SELECT h.id, h.status, h.user_id, h.total_cents, p.id AS payment_id
 FROM payments p JOIN holds h ON h.id = p.hold_id
 WHERE p.provider_ref = $1
 FOR UPDATE OF h
@@ -230,6 +230,7 @@ type LockHoldForPaymentRow struct {
 	Status     string
 	UserID     uuid.UUID
 	TotalCents int64
+	PaymentID  uuid.UUID
 }
 
 func (q *Queries) LockHoldForPayment(ctx context.Context, providerRef *string) (LockHoldForPaymentRow, error) {
@@ -240,6 +241,7 @@ func (q *Queries) LockHoldForPayment(ctx context.Context, providerRef *string) (
 		&i.Status,
 		&i.UserID,
 		&i.TotalCents,
+		&i.PaymentID,
 	)
 	return i, err
 }

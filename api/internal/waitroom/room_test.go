@@ -411,3 +411,25 @@ func TestCountsShowTheLineAndWhoIsStillAdmitted(t *testing.T) {
 	_, err = waitroom.NewRoom(rdb, h.pool, waitroom.NewTokens([]byte(testKey)), slog.New(slog.DiscardHandler)).Counts(t.Context(), h.event)
 	require.ErrorIs(t, err, waitroom.ErrUnavailable)
 }
+
+func TestEveryoneWhoGetsInIsCounted(t *testing.T) {
+	h := newHouse(t, open, 0)
+	total := func() int {
+		c, err := h.room.Counts(t.Context(), h.event)
+		require.NoError(t, err)
+		return c.AdmittedTotal
+	}
+	h.fill(3)
+	require.Zero(t, total())
+
+	testdb.Exec(t, h.pool, `UPDATE events SET admit_per_minute = 600`)
+	require.NoError(t, h.admitter().Admit(t.Context()))
+	require.Equal(t, 3, total(), "by the worker")
+	h.room.ForgetFreshness()
+	require.Equal(t, "admitted", h.join(uuid.New()).Status)
+	require.Equal(t, 4, total(), "at once when joining")
+
+	// Unlike the number of valid admissions, this one never goes down.
+	require.NoError(t, h.rdb.Del(t.Context(), h.key("admitted")).Err())
+	require.Equal(t, 4, total())
+}
