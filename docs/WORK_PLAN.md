@@ -33,7 +33,7 @@ End of week 1: a complete purchase works, including real sandbox payments, and t
 | --- | --- | --- |
 | **12** (2.5 h) | The Redis-lock versions and the three comparison runs | `make load-compare` prints a table for runs A, B and C |
 | **13** (2 h) | The failure demo script, and the load test workflow in GitHub Actions | `make demo-failure` ends with empty audits. The workflow uploads its results. |
-| **14** (3.5 h) | Terraform, then the AWS session if there are credits | `make aws-load` prints results, then `make aws-check` lists nothing running |
+| **14** (3.5 h) | Terraform for AWS, written but never applied. The AWS session is [dropped](adr/0013-hosting-without-extra-cost.md). | `make test-terraform` passes without an AWS account |
 | **15** (2 h) | README with diagram and numbers, 3-minute video | Someone else can clone, run `make up seed` and buy a seat in under 10 minutes |
 
 ## Is it realistic?
@@ -45,8 +45,7 @@ If a day runs over, move the work into the next one and cut from the end, in thi
 1. Admin styling
 2. Live charts for queue and sales. Plain numbers stay.
 3. Trace dashboards
-4. The AWS session, which moves to week 4 or is dropped
+4. The AWS session. Dropped on day 14 to avoid any cost.
 
 Never cut: the concurrency tests, the load test, the failure demo.
 
-With 8 hours a week instead of 10, the AWS session moves to week 4 from the start.

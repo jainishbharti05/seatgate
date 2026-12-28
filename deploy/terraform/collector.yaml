@@ -1,0 +1,38 @@
+# The collector next to each api task. It reads the api's metrics like Prometheus
+# does locally, and passes on only what alarms.tf looks at, because CloudWatch
+# charges for each metric. Every api task reports the same queues, so the alarm
+# takes the highest value and never the sum.
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: api
+          scrape_interval: 15s
+          static_configs: [{targets: ["127.0.0.1:9464"]}]
+
+processors:
+  filter:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'name != "seatgate_queue_length" and name != "seatgate_booking_requests_total"'
+
+exporters:
+  awsemf:
+    namespace: SeatGate
+    log_group_name: /seatgate/metrics
+    dimension_rollup_option: NoDimensionRollup
+    # Otherwise the first failed requests of each kind are not counted.
+    retain_initial_value_of_delta_metric: true
+    metric_declarations:
+      - dimensions: [[]]
+        metric_name_selectors: ["^seatgate_queue_length$"]
+      - dimensions: [[], [result]]
+        metric_name_selectors: ["^seatgate_booking_requests_total$"]
+
+service:
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      processors: [filter]
+      exporters: [awsemf]

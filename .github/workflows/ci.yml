@@ -25,6 +25,14 @@ jobs:
       - run: make test
       - run: make test-alerts
 
+  # Only checks the files. CI has no AWS account.
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test-terraform
+
   # The same commands a person runs after cloning.
   acceptance:
     runs-on: ubuntu-latest

@@ -96,7 +96,6 @@ Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest
 | --- | --- | --- |
 | Laptop | 5,000 if memory allows | Measure 100 first and multiply |
 | GitHub Actions (4 CPUs, 16 GB) | 2,000 | k6 and the system share the machine, so latency looks worse than it is |
-| AWS | 2,000 to 5,000 | k6 on its own machine. These are the cleanest latency numbers. |
 
 Every published number states the machine, the user count and the commit.
 
