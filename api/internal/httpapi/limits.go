@@ -54,6 +54,10 @@ func (s *server) limitSignIn(next http.Handler) http.Handler {
 	return s.limitRate(next, s.Limits.SignIn, func(r *http.Request) string { return "sign-in:" + clientAddress(r) })
 }
 
+func (s *server) limitAdminSignIn(next http.Handler) http.Handler {
+	return s.limitRate(next, s.Limits.AdminSignIn, func(r *http.Request) string { return "admin-sign-in:" + clientAddress(r) })
+}
+
 // limitUser is only for routes behind requireUser.
 func (s *server) limitUser(next http.Handler) http.Handler {
 	return s.limitRate(next, s.Limits.User, func(r *http.Request) string { return "user:" + userID(r).String() })

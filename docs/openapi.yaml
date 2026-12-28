@@ -336,9 +336,29 @@ paths:
                 password: {type: string, format: password}
       responses:
         "204":
-          description: Signed in
+          description: Signed in for 12 hours
           headers:
             Set-Cookie: {schema: {type: string}, description: "`sg_admin`, HttpOnly"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/CrossOrigin"}
+        "429": {$ref: "#/components/responses/TooMany"}
+    get:
+      tags: [admin]
+      operationId: getAdminSession
+      summary: Am I signed in as the admin
+      security: [{admin: []}]
+      responses:
+        "204": {description: Signed in}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
+    delete:
+      tags: [admin]
+      operationId: deleteAdminSession
+      summary: Admin sign-out
+      security: [{admin: []}]
+      responses:
+        "204": {description: Signed out}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "429": {$ref: "#/components/responses/TooMany"}
   /api/admin/events:
@@ -346,11 +366,18 @@ paths:
       tags: [admin]
       operationId: createEvent
       summary: Create an event and generate its seats
+      description: |
+        The client chooses the id, so that sending the same event again after a
+        lost answer doesn't create a second one. Rows are named A to Z, then AA,
+        AB and so on.
       security: [{admin: []}]
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/NewEvent"}}}
       responses:
+        "200":
+          description: There already is an event with this id. It is returned as it is, and nothing was changed.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
         "201":
           description: Created
           content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
@@ -611,32 +638,34 @@ components:
         created_at: {type: string, format: date-time}
     NewEvent:
       type: object
-      required: [name, venue, starts_at, sale_starts_at, admit_per_minute, sections]
+      required: [id, name, venue, starts_at, sale_starts_at, admit_per_minute, sections]
       properties:
+        id: {type: string, format: uuid, description: A new UUID for each event. Keep it when retrying.}
         name: {type: string, minLength: 1, maxLength: 200}
         venue: {type: string, minLength: 1, maxLength: 200}
-        starts_at: {type: string, format: date-time}
+        starts_at: {type: string, format: date-time, description: "In the future, at most 5 years ahead"}
         sale_starts_at: {type: string, format: date-time}
         lobby_opens_at: {type: string, format: date-time, description: Default is 5 minutes before the sale}
         admit_per_minute: {type: integer, minimum: 0, maximum: 100000}
         sections:
           type: array
+          description: In display order, the one closest to the stage first. At most 5,000 seats together.
           minItems: 1
           maxItems: 20
           items:
             type: object
             required: [name, price_cents, rows, seats_per_row]
             properties:
-              name: {type: string}
-              price_cents: {type: integer, format: int64, minimum: 50}
+              name: {type: string, minLength: 1, maxLength: 200, description: Different for each section}
+              price_cents: {type: integer, format: int64, minimum: 50, maximum: 10000000}
               rows: {type: integer, minimum: 1, maximum: 50}
               seats_per_row: {type: integer, minimum: 1, maximum: 50}
     Stats:
       type: object
       required: [queue_length, admitted_active, admit_per_minute, seats, revenue_cents, redis_available]
       properties:
-        queue_length: {type: [integer, "null"], description: Null when Redis is unavailable}
-        admitted_active: {type: [integer, "null"]}
+        queue_length: {type: [integer, "null"], description: "People in line, with those who closed the page until they reach the front. Null when Redis is unavailable."}
+        admitted_active: {type: [integer, "null"], description: "People whose admission is still valid. Null when Redis is unavailable."}
         admit_per_minute: {type: integer}
         seats:
           type: object
@@ -644,7 +673,7 @@ components:
           properties:
             available: {type: integer}
             held: {type: integer}
-            sold: {type: integer}
+            sold: {type: integer, description: Also counts bookings whose payment is still being captured}
         revenue_cents: {type: integer, format: int64, description: Confirmed bookings only}
         redis_available: {type: boolean}
     Readiness:

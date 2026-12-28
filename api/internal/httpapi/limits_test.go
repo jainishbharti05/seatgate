@@ -32,7 +32,7 @@ func limited(t *testing.T, limits httpapi.Limits) *client {
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialerRetries: 1})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
-		Logger: logger, Auth: accounts{}, Events: noSeats, Webhooks: anyWebhook{}, RateLimiter: ratelimit.New(rdb, logger), Limits: limits,
+		Logger: logger, Auth: accounts{}, Admin: newAdmin(t), Events: noSeats, Webhooks: anyWebhook{}, RateLimiter: ratelimit.New(rdb, logger), Limits: limits,
 	})}
 }
 

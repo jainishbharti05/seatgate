@@ -46,3 +46,45 @@ SELECT id, starts_at, sale_starts_at, admit_per_minute
 FROM events
 WHERE lobby_opens_at <= now() AND starts_at > now()
 ORDER BY sale_starts_at, id;
+
+-- name: InsertEvent :execrows
+-- Inserts nothing if the id exists, so that sending an event twice is safe.
+INSERT INTO events (id, name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+VALUES (@id, @name, @venue, @starts_at, @lobby_opens_at, @sale_starts_at, @admit_per_minute)
+ON CONFLICT (id) DO NOTHING;
+
+-- name: InsertSection :exec
+-- A section with all its seats. Rows are A to Z and then AA, AB and so on,
+-- which is enough for 702.
+WITH section AS (
+    INSERT INTO sections (event_id, name, price_cents, position)
+    VALUES (@event_id, @name, @price_cents, @position)
+    RETURNING id, event_id
+)
+INSERT INTO seats (event_id, section_id, row_label, seat_number)
+SELECT section.event_id, section.id,
+       CASE WHEN r.n > 26 THEN chr(64 + (r.n - 1) / 26) ELSE '' END || chr(65 + (r.n - 1) % 26),
+       seat.n
+FROM section
+CROSS JOIN generate_series(1, @row_count::integer) AS r (n)
+CROSS JOIN generate_series(1, @seats_per_row::integer) AS seat (n)
+ORDER BY r.n, seat.n;
+
+-- name: SetAdmissionRate :one
+UPDATE events SET admit_per_minute = @admit_per_minute WHERE id = @event_id RETURNING *;
+
+-- name: EventSales :one
+-- Counts seats by the same rules as SeatMap. A booking counts as revenue once
+-- its payment is captured.
+SELECT e.admit_per_minute,
+       count(s.id) FILTER (WHERE h.status = 'booked') AS sold,
+       count(s.id) FILTER (WHERE h.status <> 'booked' AND h.expires_at > now()) AS held,
+       count(s.id) AS seats,
+       (SELECT coalesce(sum(b.total_cents), 0) FROM bookings b
+        WHERE b.event_id = e.id AND b.status = 'confirmed')::bigint AS revenue_cents
+FROM events e
+LEFT JOIN seats s ON s.event_id = e.id
+LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
+LEFT JOIN holds h ON h.id = c.hold_id
+WHERE e.id = @event_id
+GROUP BY e.id;

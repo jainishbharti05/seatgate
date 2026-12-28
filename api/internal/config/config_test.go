@@ -9,6 +9,9 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 )
 
+// bcryptHash is what `htpasswd -B` prints for some password.
+const bcryptHash = "$2y$04$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"
+
 func env(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
@@ -29,6 +32,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"REDIS_URL": "redis://x", "TOKEN_KEY": "abcdefghijklmnopqrstuvwxyz123456",
 		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
+		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -37,6 +41,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		SessionKey: []byte("12345678901234567890123456789012"), TokenKey: []byte("abcdefghijklmnopqrstuvwxyz123456"),
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
+		AdminUsername: "boss", AdminPasswordHash: []byte(bcryptHash),
 	}, cfg)
 }
 
@@ -44,6 +49,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := config.Load(env(map[string]string{
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
+		"ADMIN_PASSWORD_HASH": "my password",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
@@ -52,6 +58,9 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "LOG_LEVEL")
 	require.ErrorContains(t, err, "IP_LIMIT_PER_MINUTE")
 	require.ErrorContains(t, err, "SIGN_IN_LIMIT_PER_MINUTE")
+	require.ErrorContains(t, err, "ADMIN_USERNAME")
+	require.ErrorContains(t, err, "ADMIN_PASSWORD_HASH")
+	require.NotContains(t, err.Error(), "my password")
 }
 
 func TestLiveStripeKeysAreRefusedAndNotRepeated(t *testing.T) {

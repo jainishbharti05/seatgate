@@ -23,8 +23,8 @@ seatgate/
       testdb/             starts Postgres and Redis in containers for tests
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
-      auth/               session cookies
-      event/              events, sections, seats
+      auth/               session cookies of shoppers and the admin
+      event/              events, sections, seats, admission rate, sales numbers
       hold/               create, release and expire holds
       payment/            checkout, confirm, capture, cancel, webhook inbox, audit
       waitroom/           Lua scripts, tickets, admission tokens
@@ -72,8 +72,8 @@ SESSION_KEY=
 TOKEN_KEY=
 
 ADMIN_USERNAME=admin
-# bcrypt hash, never the password itself
-ADMIN_PASSWORD_HASH=
+# bcrypt hash in single quotes, never the password itself
+ADMIN_PASSWORD_HASH=''
 
 # Sandbox keys only. The server refuses live keys.
 STRIPE_SECRET_KEY=sk_test_replace_me

@@ -43,6 +43,9 @@ const (
 	// userLimitPerMinute is twice what the page asks while it waits for a payment.
 	userLimitPerMinute = 120
 
+	// adminSignInLimit is how many passwords one address can try in a minute.
+	adminSignInLimit = 10
+
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
 	cleanupInterval = time.Hour
@@ -186,15 +189,17 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Payments: payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
 		Webhooks: payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:     auth.NewService(readPool, cfg.SessionKey),
+		Admin:    auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
 		// With the booking pool, because joining must not wait behind the seat
 		// map. It reads each event once every few seconds.
 		Queue:       waitroom.NewRoom(rdb, bookingPool, tokens, logger),
 		Admissions:  tokens,
 		RateLimiter: ratelimit.New(rdb, logger),
 		Limits: httpapi.Limits{
-			IP:     perMinute(cfg.IPLimitPerMinute),
-			SignIn: perMinute(cfg.SignInLimitPerMinute),
-			User:   perMinute(userLimitPerMinute),
+			IP:          perMinute(cfg.IPLimitPerMinute),
+			SignIn:      perMinute(cfg.SignInLimitPerMinute),
+			User:        perMinute(userLimitPerMinute),
+			AdminSignIn: ratelimit.Limit{PerMinute: adminSignInLimit, Burst: adminSignInLimit},
 		},
 		PingPostgres:  bookingPool.Ping,
 		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },

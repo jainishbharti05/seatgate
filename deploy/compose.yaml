@@ -61,6 +61,10 @@ services:
       <<: *environment
       SESSION_KEY: ${SESSION_KEY:-local development only, not a secret}
       TOKEN_KEY: ${TOKEN_KEY:-also for local development, not a secret}
+      # The admin page takes the name admin and the password seatgate. Compose
+      # reads $$ as a single $.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-$$2a$$10$$1KfxYr7NeLTVtvWGw5UNeuLdukagTdF6DziY0WDMSOhFNuIe8X/yW}
       # localhost has no HTTPS, and Safari then drops secure cookies.
       INSECURE_COOKIES: "true"
     depends_on:

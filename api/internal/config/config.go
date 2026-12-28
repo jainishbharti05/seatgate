@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct {
@@ -20,6 +22,9 @@ type Config struct {
 	// TokenKey signs the tokens of the waiting room. Again only for the api.
 	TokenKey      []byte
 	SecureCookies bool
+	// The admin of the api. Without a hash nobody can sign in as admin.
+	AdminUsername     string
+	AdminPasswordHash []byte
 	// The api and the worker need the Stripe key, and only the api the webhook
 	// secret. An empty base means Stripe itself, and fakepay sets it.
 	StripeSecretKey     string
@@ -74,6 +79,16 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("INSECURE_COOKIES: %w", err))
 		}
 		cfg.SecureCookies = !b
+	}
+	if hash := getenv("ADMIN_PASSWORD_HASH"); hash != "" {
+		cfg.AdminUsername, cfg.AdminPasswordHash = getenv("ADMIN_USERNAME"), []byte(hash)
+		if cfg.AdminUsername == "" {
+			errs = append(errs, errors.New("ADMIN_USERNAME is required with ADMIN_PASSWORD_HASH"))
+		}
+		// The message leaves the value out, because it could be the password.
+		if _, err := bcrypt.Cost(cfg.AdminPasswordHash); err != nil {
+			errs = append(errs, errors.New("ADMIN_PASSWORD_HASH must be a bcrypt hash"))
+		}
 	}
 	readLimit := func(name string, otherwise int) int {
 		text := getenv(name)

@@ -1,4 +1,4 @@
-// Package event reads events and their seats.
+// Package event creates and reads events and their seats.
 package event
 
 import (
@@ -55,11 +55,12 @@ type Seat struct {
 }
 
 type Service struct {
+	pool    *pgxpool.Pool
 	queries *store.Queries
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{queries: store.New(pool)}
+	return &Service{pool: pool, queries: store.New(pool)}
 }
 
 // List returns all events, soonest first.

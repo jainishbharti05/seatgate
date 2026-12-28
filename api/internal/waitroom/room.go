@@ -107,6 +107,24 @@ func (r *Room) Leave(ctx context.Context, eventID, userID uuid.UUID) error {
 	return nil
 }
 
+// Counts is how many people a waiting room has at the moment.
+type Counts struct {
+	Waiting  int // with those who closed the page, until they reach the front
+	Admitted int // whose admission is still valid
+}
+
+// Counts is for the admin. An event nobody has queued for has zeros.
+func (r *Room) Counts(ctx context.Context, eventID uuid.UUID) (Counts, error) {
+	n, err := countScript.Run(ctx, r.rdb, keys(eventID)).Int64Slice()
+	if err != nil {
+		return Counts{}, unavailable(err)
+	}
+	if len(n) != 2 {
+		return Counts{}, fmt.Errorf("count script returned %d values", len(n))
+	}
+	return Counts{Waiting: int(n[0]), Admitted: int(n[1])}, nil
+}
+
 func (r *Room) visit(ctx context.Context, e store.Event, userID uuid.UUID, mode, ticket string) (Status, error) {
 	var ticketEpoch, ticketScore string
 	if ticket != "" {

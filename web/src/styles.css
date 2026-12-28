@@ -208,10 +208,31 @@ h1 {
 .action:disabled { opacity: 0.6; cursor: progress; }
 .notice:not(:empty) { margin-top: 14px; }
 
+/* The admin pages: plain on purpose */
+
+.admin { padding: 8px 24px 48px; max-width: 60rem; }
+.admin h1 { margin-bottom: 8px; }
+.admin h2 { margin: 32px 0 8px; font-size: 1.25rem; }
+.admin a { color: inherit; }
+.admin .action { width: auto; padding-inline: 28px; }
+.admin-sign-in { max-width: 20rem; }
+.admin-events { list-style: none; padding: 0; margin-top: 16px; }
+.admin-events li { padding: 10px 0; border-top: 1px solid var(--plaster-shade); }
+.admin-events a { display: block; font-weight: 700; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 16px; }
+.admin-form fieldset { margin: 20px 0; padding: 4px 16px 12px; border: 1px solid var(--ink); border-radius: 4px; }
+.admin-form legend { padding: 0 6px; font-weight: 700; }
+.admin-form > p { margin: 8px 0 16px; }
+.numbers { display: flex; flex-wrap: wrap; gap: 16px 48px; }
+.numbers dt { font-size: 0.9rem; }
+.numbers dd { font-size: 2.2rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.rate { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
+.rate .field { margin: 0; width: 9rem; }
+
 @media (max-width: 1000px) {
   .event { grid-template-columns: minmax(0, 1fr); padding: 8px 16px 0; }
   .bar { padding: 16px; }
-  .events, .waiting { padding: 16px; }
+  .events, .waiting, .admin { padding: 16px; }
   .ticket {
     top: auto;
     bottom: 0;

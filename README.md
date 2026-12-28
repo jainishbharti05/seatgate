@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page comes next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. Traces, metrics and alerts come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -13,6 +13,8 @@ make up seed
 ```
 
 Then open <http://localhost:8080/events/00000000-0000-4000-8000-000000000001>. Open it in a second browser too, and hold a seat in one of them.
+
+The admin page is at <http://localhost:8080/admin>. The name is `admin` and the password is `seatgate`. This works because everything here is reachable only from your own machine. `.env.example` says how to set another one for `make up-stripe`.
 
 Sign-in asks for an email and nothing else, so **anyone can sign in as anyone**. That is fine for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
 

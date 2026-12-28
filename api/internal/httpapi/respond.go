@@ -68,6 +68,7 @@ var publicErrors = []struct {
 	{seatmap.ErrEventNotFound, errNotFound},
 	{seatmap.ErrStopped, errUnavailable},
 	{auth.ErrNoSession, errUnauthenticated},
+	{auth.ErrWrongPassword, newError(http.StatusUnauthorized, "unauthenticated", "That username or password is wrong.")},
 	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
 	{hold.ErrEventNotFound, errNotFound},
 	{hold.ErrNotFound, errNotFound},
@@ -97,6 +98,10 @@ func toAPIError(err error) *apiError {
 	var known *apiError
 	if errors.As(err, &known) {
 		return known
+	}
+	var invalid event.InvalidError
+	if errors.As(err, &invalid) {
+		return invalidRequest(invalid.Error())
 	}
 	for _, public := range publicErrors {
 		if !errors.Is(err, public.err) {

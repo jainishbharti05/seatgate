@@ -75,6 +75,9 @@ type events func(context.Context) (event.SeatMap, error)
 func (f events) SeatMap(ctx context.Context, _ uuid.UUID) (event.SeatMap, error) { return f(ctx) }
 func (f events) List(context.Context) ([]event.Event, error)                     { panic("not used") }
 func (f events) Get(context.Context, uuid.UUID) (event.Event, error)             { panic("not used") }
+func (f events) Create(context.Context, event.New) (event.Event, bool, error)    { panic("not used") }
+func (f events) SetRate(context.Context, uuid.UUID, int32) (event.Event, error)  { panic("not used") }
+func (f events) Sales(context.Context, uuid.UUID) (event.Sales, error)           { panic("not used") }
 
 // newAPI is for tests that only read events.
 func newAPI(events httpapi.Events) http.Handler {

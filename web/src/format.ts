@@ -4,6 +4,16 @@ export function money(cents: number): string {
   return `$${dollars}.${String(cents % 100).padStart(2, "0")}`;
 }
 
+/**
+ * "120.50" becomes 12050, and what isn't an amount becomes undefined. The digits
+ * are read as whole numbers, because 1.15 * 100 is not 115.
+ */
+export function parseMoney(text: string): number | undefined {
+  const match = text.trim().match(/^\$?(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/);
+  if (!match) return undefined;
+  return Number(match[1]!.replaceAll(",", "")) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+}
+
 /** 272000 becomes "4:32". */
 export function countdown(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
