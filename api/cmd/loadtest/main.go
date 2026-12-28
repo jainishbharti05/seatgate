@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,13 +39,16 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	usage := errors.New("usage: loadtest event spike|sale|limits | loadtest pages EVENT_ID | loadtest check EVENT_ID SHOPPERS RESULTS_FOLDER")
+	usage := errors.New("usage: loadtest event spike|sale|limits|compare | loadtest pages EVENT_ID | loadtest check|record EVENT_ID SHOPPERS RESULTS_FOLDER | loadtest compare SHOPPERS RESULTS_FOLDER")
 	if len(args) == 0 {
 		return usage
 	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
+	}
+	if args[0] == "compare" && len(args) == 3 {
+		return writeCompareTable(out, args[2], getenv("MACHINE"), getenv("COMMIT"), args[1])
 	}
 	if cfg.StripeAPIBase == "" {
 		return errors.New("STRIPE_API_BASE is empty, and a load test must never use the real Stripe")
@@ -73,7 +77,7 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 			return fmt.Errorf("event id: %w", err)
 		}
 		return servePages(ctx, pool, eventID, getenv("API_URL"))
-	case args[0] == "check" && len(args) == 4:
+	case (args[0] == "check" || args[0] == "record") && len(args) == 4:
 		eventID, err := uuid.Parse(args[1])
 		if err != nil {
 			return fmt.Errorf("event id: %w", err)
@@ -82,37 +86,46 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 		if err != nil {
 			return fmt.Errorf("number of shoppers: %w", err)
 		}
-		return report(ctx, pool, cfg, eventID, users, args[3], getenv, out)
+		r, k6, err := measure(ctx, pool, cfg, eventID, users, args[3], getenv)
+		if err != nil {
+			return err
+		}
+		if args[0] == "record" { // one run of a comparison, which can fail on purpose
+			return json.NewEncoder(out).Encode(newCompareRow(r, k6))
+		}
+		return report(r, k6, getenv, out)
 	default:
 		return usage
 	}
 }
 
-func report(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID uuid.UUID, users int, folder string, getenv func(string) string, out io.Writer) error {
+// measure collects everything that is known about a load test after it.
+func measure(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID uuid.UUID, users int, folder string, getenv func(string) string) (run, summary, error) {
 	shoppersFile, err := os.Open(filepath.Join(folder, "shoppers.jsonl"))
 	if err != nil {
-		return err
+		return run{}, summary{}, err
 	}
 	defer shoppersFile.Close()
 	shoppers, err := readShoppers(shoppersFile)
 	if err != nil {
-		return fmt.Errorf("read what the shoppers reported: %w", err)
+		return run{}, summary{}, fmt.Errorf("read what the shoppers reported: %w", err)
 	}
-	measured, err := readSummary(filepath.Join(folder, "summary.json"))
+	k6, err := readSummary(filepath.Join(folder, "summary.json"))
 	if err != nil {
-		return fmt.Errorf("read k6 summary: %w", err)
+		return run{}, summary{}, fmt.Errorf("read k6 summary: %w", err)
 	}
 
-	r := run{users: users, shoppers: shoppers, serverErrors: measured.value("server_errors", "rate")}
+	r := run{users: users, shoppers: shoppers, serverErrors: k6.value("server_errors", "rate")}
 	// First, because the payments that load waits for change the seats.
 	if r.live, err = readLiveReport(ctx, getenv("PAGES_URL")); err != nil {
-		return fmt.Errorf("read what the pages show: %w", err)
+		return run{}, summary{}, fmt.Errorf("read what the pages show: %w", err)
 	}
-	if err := r.load(ctx, pool, cfg, eventID); err != nil {
-		return err
-	}
+	return r, k6, r.load(ctx, pool, cfg, eventID)
+}
+
+func report(r run, k6 summary, getenv func(string) string, out io.Writer) error {
 	results := check(r)
-	write(out, r, measured, results, getenv("MACHINE"), getenv("COMMIT"))
+	write(out, r, k6, results, getenv("MACHINE"), getenv("COMMIT"))
 	for _, result := range results {
 		if len(result.problems) > 0 {
 			return errFailed
@@ -125,12 +138,16 @@ func report(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID 
 type sale struct {
 	lobby          time.Duration
 	admitPerMinute int
+	paymentSeconds int
 }
 
 var sales = map[string]sale{
-	"spike":  {0, 100_000},             // no limit in practice
-	"sale":   {30 * time.Second, 1500}, // time for everyone to arrive before it opens
-	"limits": {0, 100_000},
+	"spike":  {0, 100_000, 60},             // no limit in practice
+	"sale":   {30 * time.Second, 1500, 60}, // time for everyone to arrive before it opens
+	"limits": {0, 100_000, 60},
+	// Payments time out while others still look for seats, see SLOW_PAYMENTS in
+	// loadtest/shopper.js.
+	"compare": {0, 100_000, 30},
 }
 
 // createEvent adds an event with 500 seats. Holds are short, so
@@ -139,7 +156,7 @@ func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID,
 	err = pool.QueryRow(ctx, `
 		WITH event AS (
 			INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-			VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS'), 'Main Hall', now() + interval '1 day', now(), now() + $1, $2, 20, 60)
+			VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS'), 'Main Hall', now() + interval '1 day', now(), now() + $1, $2, 20, $3)
 			RETURNING id
 		), new_sections AS (
 			INSERT INTO sections (event_id, name, price_cents, position)
@@ -154,6 +171,6 @@ func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID,
 			CROSS JOIN generate_series(1, 20) n
 			ORDER BY s.position, r, n
 		)
-		SELECT id FROM event`, s.lobby, s.admitPerMinute).Scan(&id)
+		SELECT id FROM event`, s.lobby, s.admitPerMinute, s.paymentSeconds).Scan(&id)
 	return id, err
 }

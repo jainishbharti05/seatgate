@@ -443,6 +443,27 @@ func TestPaymentThatArrivesAfterTheHoldEndedIsNotTaken(t *testing.T) {
 
 // Until a hold that is being paid for has really ended, nobody may be told that
 // it has. The payment could still win.
+func TestAPaymentForASeatThatIsAlreadySoldIsNotTaken(t *testing.T) {
+	s := newShop(t)
+	_, h, ref := s.checkout()
+	// The claims make this impossible, so the test sells a seat behind their back.
+	other := testdb.QueryOne[uuid.UUID](t, s.pool, `
+		WITH hold AS (
+			INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
+			VALUES ($1, $2, 'released', 5000, now()) RETURNING id, event_id, user_id
+		)
+		INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
+		SELECT id, event_id, user_id, 'confirmed', 5000 FROM hold RETURNING id`, s.eventID, testdb.NewUsers(t, s.pool, 1)[0])
+	testdb.Exec(t, s.pool, `INSERT INTO booking_seats (seat_id, booking_id) VALUES ($1, $2)`, h.SeatIDs[0], other)
+
+	require.NoError(t, s.fake.Pay(ref))
+	s.deliver(authorized)
+	s.work()
+	require.Equal(t, [3]string{"released", "none", "canceled"}, s.state(h))
+	require.Equal(t, "canceled", s.fake.Intent(ref).Status)
+	require.Contains(t, s.logs.String(), "already sold")
+}
+
 func TestAHoldBeingPaidForIsNotShownAsExpiredTooEarly(t *testing.T) {
 	s := newShop(t)
 	user, h, _ := s.checkout()

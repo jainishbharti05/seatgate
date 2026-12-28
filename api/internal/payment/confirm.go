@@ -6,12 +6,15 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 )
+
+const uniqueViolation = "23505" // a Postgres error code
 
 // apply acts on what Stripe says about a PaymentIntent. It doesn't matter if
 // the news comes from a webhook or from asking, how often, or in which order,
@@ -29,11 +32,13 @@ func (s *Service) apply(ctx context.Context, pi intent, source string) error {
 	}
 
 	booked := false
+	var h store.LockHoldForPaymentRow
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// The sweeper, a user who cancels and a second webhook all need this
 		// lock too. One goes first, and the others see the new status.
-		h, err := q.LockHoldForPayment(ctx, &pi.ID)
+		var err error
+		h, err = q.LockHoldForPayment(ctx, &pi.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.logger.WarnContext(ctx, "payment for an unknown PaymentIntent", "provider_ref", pi.ID)
 			return nil
@@ -65,6 +70,13 @@ func (s *Service) apply(ctx context.Context, pi intent, source string) error {
 			return nil
 		}
 	})
+	if isSeatSold(err) {
+		// The claims on seats make this impossible. If it happens anyway,
+		// trying again can't help, so give the money back and tell someone.
+		s.logger.ErrorContext(ctx, "a seat of this hold is already sold, canceling", "hold_id", h.ID, "provider_ref", pi.ID)
+		booked = false
+		_, err = s.queries.ReleaseHold(ctx, store.ReleaseHoldParams{HoldID: h.ID, UserID: h.UserID})
+	}
 	if err != nil {
 		return fmt.Errorf("confirm payment: %w", err)
 	}
@@ -72,6 +84,12 @@ func (s *Service) apply(ctx context.Context, pi intent, source string) error {
 		bookings.Add(ctx, 1, metric.WithAttributes(attribute.String("source", source)))
 	}
 	return nil
+}
+
+// isSeatSold reports whether the primary key of booking_seats refused a seat.
+func isSeatSold(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "booking_seats_pkey"
 }
 
 func book(ctx context.Context, q *store.Queries, h store.LockHoldForPaymentRow) error {

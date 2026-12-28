@@ -20,6 +20,7 @@ No row in this table leads to a seat being sold twice, because every sale goes t
 | Capture request times out | Same as above | The worker asks Stripe for the current state before trying again | `seatgate_payment_step_failures_total` |
 | Capture is refused for good | "Payment failed, your seats were released" | Booking becomes `capture_failed` and the seats go back on sale | Alert `CaptureRefused` |
 | Money captured but no booking | A refund | Should be impossible. The hourly audit finds it, refunds it and raises an alert. | Alert `AuditViolation` |
+| A paid hold has a seat that is already sold | The seat map again, without a reason. They are not charged. | Should be impossible. The primary key of `booking_seats` refuses the booking, and the authorization is canceled instead of trying forever. | An error in the log: "already sold" |
 | Sweeper is late | Nothing | See worker dies | Alert `HoldsNotSwept` |
 | An instance's clock is wrong | Possibly an early or late token expiry | Hold timers use only the Postgres clock and the queue uses only the Redis clock. Tokens allow 5 seconds of difference. | `seatgate_booking_requests_total` with `code="admission_expired"` |
 | More traffic than capacity | A queue, then 429 with a wait time | See "Staying up under load" in [ARCHITECTURE.md](ARCHITECTURE.md) | Alert `QueueLong`, and `code="over_capacity"` in the booking requests |

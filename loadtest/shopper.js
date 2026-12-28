@@ -17,6 +17,9 @@ const ARRIVE_WITHIN = 10; // seconds, like all times here
 const PATIENCE = 60; // how long someone looks for seats
 const WAIT_IN_LINE = 600; // how long someone stays in line
 const CONFIRM_WITHIN = 120; // more than a payment can take
+// Set by compare.sh, where a payment has 30 seconds: people who first have to
+// find their phone and approve the card there. A third of them are too late.
+const SLOW_PAYMENTS = __ENV.SLOW_PAYMENTS === "1";
 
 export const options = {
   scenarios: {
@@ -154,9 +157,12 @@ function pay(hold) {
   // Some cards are declined, and then the shopper tries another one.
   let paid = false;
   for (let card = 1; card <= 4 && !paid; card++) {
-    sleep(between(2, 6)); // typing the card number
+    if (SLOW_PAYMENTS && card === 1) sleep(between(15, 45));
+    else sleep(between(2, 6)); // typing the card number
     const form = { payment_method: "pm_card_visa", client_secret: secret };
-    paid = http.post(`${PAYMENTS}/${intent}/confirm`, form).status === 200;
+    const { status } = http.post(`${PAYMENTS}/${intent}/confirm`, form);
+    if (status === 400) return { outcome: "hold_ended" }; // canceled in the meantime
+    paid = status === 200;
   }
   if (!paid) return { outcome: "every_card_declined" };
 
@@ -169,7 +175,10 @@ function pay(hold) {
         confirmTime.add(Date.now() - start);
         return { outcome: "confirmed", hold_id: hold.id, seat_ids: now.seat_ids };
       }
-      if (now.status === "expired") return { outcome: "hold_ended" };
+      // The card was accepted, and still there are no seats. The money is
+      // never taken in either case.
+      if (now.status === "expired") return { outcome: "paid_too_late" };
+      if (now.status === "released") return { outcome: "seat_already_sold" };
     }
     sleep(1);
   }

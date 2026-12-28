@@ -12,7 +12,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -52,6 +52,7 @@ check-seats: ## Day 1 check: the demo event has 500 seats
 
 test: ## Run all Go tests with the race detector (needs Docker)
 	cd api && go test -race ./...
+	cd api && go test -race -tags lockbench ./internal/lockbench
 
 test-holds: ## Day 2 check: one seat never has two owners (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/hold
@@ -95,9 +96,14 @@ load-sale: ## Day 8 check: the same crowd, but it has to wait in line (needs Doc
 load-limits: ## Day 9 check: people who go too fast get 429, and others can still buy (needs Docker)
 	COMPOSE="$(COMPOSE)" sh loadtest/run.sh limits
 
+load-compare: ## Day 12 check: Postgres holds against Redis locks, about 20 minutes (needs Docker and `make down`)
+	SHOPPERS="$(SHOPPERS)" sh loadtest/compare.sh
+
 lint: ## Check formatting, common mistakes, go.mod and generated code
 	cd api && test -z "$$(gofmt -l . | tee /dev/stderr)"
 	cd api && go vet ./...
+	cd api && go vet -tags lockbench ./...
+	@cd api && ! go list -deps ./cmd/... | grep lockbench || { echo "the real service must not contain the Redis-lock version"; exit 1; }
 	cd api && go mod tidy -diff
 	cd api && $(SQLC) diff
 

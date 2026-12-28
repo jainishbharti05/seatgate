@@ -119,7 +119,13 @@ The same `spike` scenario, three times:
 | B | Redis `SET NX PX` locks | Postgres constraint on booked seats | No oversold seats, but some people pay and are then refused |
 | C | Redis locks | None | Oversold seats when a lock expires during payment or Redis restarts |
 
-Each run is done normally and again with a Redis restart and slow payments. Reported: oversold seats, people refused after authorizing a payment, p50 and p95 for holds, and holds per second. If B turns out faster, the README says so. These versions compile only with a build tag, so they can't end up in the real service.
+`make load-compare` does each of them three times: normally, with slow payments, and with slow payments and a Redis that restarts empty after 20 seconds. In these runs a payment has 30 seconds. "Slow" means that people take 15 to 45 seconds to approve their card, so a third of them are too late.
+
+It reports seats sold, seats sold twice, people whose card was accepted but whose seats were already sold, people who paid after their time was over, and p50 and p95 for holds. All but the last two come from what the shoppers were told. It then measures how many holds and refusals a second each version manages with 40 callers and no HTTP, because a crowd that wants 500 seats never reaches that limit.
+
+It fails if A misses any check of the load test, if B sells a seat twice, or if C doesn't. In the last case the runs would be too easy to prove anything.
+
+These versions compile only with the build tag `lockbench`, and `make lint` checks that the real programs don't contain them. [ADR 0010](adr/0010-redis-lock-comparison.md) says how they work and which choices shape the result.
 
 ## Failure demo
 

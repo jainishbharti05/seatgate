@@ -27,13 +27,11 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
-	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/monitor"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
-	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/telemetry"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
@@ -117,14 +115,17 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	}
 	defer rdb.Close()
 	admitter := waitroom.NewAdmitter(rdb, pool)
-	holds := hold.NewService(pool)
+	sweep, err := newSweeper(pool, rdb)
+	if err != nil {
+		return err
+	}
 	payments := payment.NewService(pool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger)
 
 	logger.Info("worker started")
 	var jobs sync.WaitGroup
 	jobs.Go(func() {
 		worker.Every(ctx, logger, "sweep expired holds", sweepInterval, func(ctx context.Context) error {
-			swept, err := holds.Sweep(ctx)
+			swept, err := sweep(ctx)
 			if swept > 0 {
 				logger.Info("expired holds", "count", swept)
 			}
@@ -210,6 +211,12 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		defer stopMonitor()
 	}
 
+	payments := payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger)
+	seats, err := newSeats(ctx, bookingPool, readPool, rdb, payments, logger)
+	if err != nil {
+		return err
+	}
+
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
@@ -217,9 +224,9 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
 		Logger:      logger,
 		Events:      event.NewService(readPool),
-		Seats:       seatmap.NewHub(ctx, readPool, logger),
-		Holds:       hold.NewService(bookingPool),
-		Payments:    payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
+		Seats:       seats.hub,
+		Holds:       seats.holds,
+		Payments:    seats.payments,
 		Webhooks:    payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:        auth.NewService(readPool, cfg.SessionKey),
 		Admin:       auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
@@ -236,6 +243,14 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		SecureCookies: cfg.SecureCookies,
 	}))
+}
+
+// seats is the part of the api that depends on who decides who owns a seat. The
+// build tag picks the newSeats that fills it, see seats.go.
+type seats struct {
+	holds    httpapi.Holds
+	payments httpapi.Payments
+	hub      httpapi.Seats
 }
 
 // perMinute lets half a minute's worth of requests through at once, because

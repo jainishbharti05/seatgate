@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. Traces, metrics and [alerts](docs/ARCHITECTURE.md#observability) show how it is doing. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. The same crowd sent against Redis locks instead shows [why Postgres owns the seats](docs/LOAD_TESTS.md#day-12-postgres-holds-or-redis-locks): without a final check in Postgres, up to 400 of 500 seats were sold twice. Traces, metrics and [alerts](docs/ARCHITECTURE.md#observability) show how it is doing. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -55,6 +55,8 @@ Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to 
 `make load-sale` sends the same crowd, but the event has a lobby and lets in 1,500 people a minute, so everyone waits in line. It also checks that nobody was let in faster than that. It takes about 2 to 4 minutes.
 
 `make load-limits` sends far too many requests from one account and one address, and checks that they get 429 with `Retry-After` while others can still buy. It also pauses Postgres and stops Redis. It takes about a minute.
+
+`make load-compare` answers why Postgres owns the seats and not a lock in Redis. It sends the same crowd against both designs, normally, with slow payments and with a Redis restart. It takes about 20 minutes. Run `make down` first.
 
 `make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
 
