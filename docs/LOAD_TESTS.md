@@ -1,8 +1,30 @@
 # Load test results
 
-`make load-spike` runs the test and prints these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
+`make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
-## `spike`: everyone at once, no waiting room
+## Today: live seat map and waiting room
+
+2026-12-28, one run each, 2,000 shoppers for 500 seats, commit fc958ef. The cloud machine (Linux on x86_64, 4 CPUs, 16 GB) ran everything, including k6. In `spike` everyone is let in at once. In `sale` there is a lobby, and then 1,500 people a minute are let in.
+
+| | `spike`, seat map polled (day 6) | `spike`, live seat map | `sale`, live seat map |
+| --- | --- | --- | --- |
+| Seats sold twice | **0** | **0** | **0** |
+| Seats sold | 499 | 498 | 500 |
+| Server errors | 0 of 49,270 requests | 0 of 10,446 requests | 0 of 64,067 requests |
+| Hold seats, p50 / p95 / p99 | 123 / 712 / 992 ms | 2.2 / 13 / 26 ms | 2.9 / 6.6 / 11 ms |
+| Load the seat map, p50 / p95 / p99 | 1,261 / 2,613 / 2,960 ms | 3.3 / 12 / 20 ms | 2.8 / 7.1 / 13 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | not built | 0.9 / 4.4 / 10 ms | 0.7 / 1.6 / 3.8 ms |
+| Held seat shown on other pages, p50 / p95 / p99 | not measured | 160 / 246 / 264 ms | 148 / 241 / 253 ms |
+
+Both goals are met: 150 ms for the p95 of a hold and 50 ms for a queue poll.
+
+**The big gain is from the live seat map, not from the waiting room.** Before, every open page asked for all 500 seats every 2 seconds. Now each api instance asks 4 times a second for everyone. The shoppers also changed: they now see quickly which seats are gone, so they try fewer seats that are taken. Part of the drop in requests comes from that.
+
+**What the waiting room adds.** With 2,000 shoppers the system is no longer at its limit, so the waiting room has little left to protect. It halves the p95 of a hold. All 2,000 people had to wait, half of them more than 62 seconds and the longest 106. Nobody was let in faster than the rate allows.
+
+**The limit now is people opening the page.** With 4,000 shoppers in 10 seconds, the p95 of a hold is 207 ms and of loading the seat map 873 ms, still without an error or a seat sold twice. Everyone loads the whole seat map once, before the waiting room, so it doesn't help there. Many of these reads could share one answer. That is not built.
+
+## Day 6, `spike`: everyone at once, no waiting room
 
 2026-12-27, one run each. All shoppers arrive within 10 seconds and want one of 500 seats. Each machine ran everything, including k6, so latency on separate machines would differ.
 
@@ -25,9 +47,9 @@ The goal of 150 ms for the p95 of a hold is met except with 2,000 shoppers on th
 
 With 2,000 shoppers the cloud machine is out of CPU. The laptop has enough, so its limit is still unknown. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
 
-Two parts of the plan address this. With server-sent events (session 8), each api instance reads the seat map 4 times a second, however many people watch. The waiting room limits how many people shop at once, which the `sale` scenario will measure (session 8).
+The live seat map and the waiting room address this. The results are at the top.
 
-## `spike` with the waiting room in the path
+## Day 7, `spike` with the waiting room in the path
 
 Since day 7 a hold needs an admission token, so every shopper joins the queue first. The event admits 100,000 people a minute, so nobody waits. This run shows what the extra step costs, not what a waiting room gains.
 
@@ -43,7 +65,16 @@ The seat map also slows down holds, because both need the same CPU. So the numbe
 | **4** | 576 and 712 ms | 1,910 and 2,613 ms |
 | 2 | 279 and 312 ms | 2,004 and 2,525 ms |
 
-Two runs each, and they differ a lot. The order for holds was the same every time. It is now 4. With 2, holds were faster still, but sign-in and incoming webhooks use the same connections and would wait behind the seat map. Halving the 20 connections for bookings didn't help, so they stay. This is worth measuring again after session 8.
+Two runs each, and they differ a lot. The order for holds was the same every time. It is now 4. With 2, holds were faster still, but sign-in and incoming webhooks use the same connections and would wait behind the seat map. Halving the 20 connections for bookings didn't help, so they stay. 
+Measured again on day 8 with the live seat map, and 4,000 shoppers because 2,000 no longer fill the machine. One run each:
+
+| Read connections per api instance | Hold p95 | Seat map p95 | Sign-in p95 |
+| --- | --- | --- | --- |
+| 8 | 713 ms | 1,679 ms | 1,671 ms |
+| **4** | 207 ms | 873 ms | 931 ms |
+| 2 | 48 ms | 992 ms | 968 ms |
+
+It stays at 4. 2 is again better for holds, but the live seat map now uses these connections too, together with sign-in and webhooks, and one slow query would then take half of them.
 
 ## When an api instance goes away
 

@@ -27,6 +27,19 @@ LEFT JOIN holds h ON h.id = c.hold_id
 WHERE s.event_id = @event_id
 ORDER BY sec.position, sec.id, length(s.row_label), s.row_label, s.seat_number;
 
+-- name: SeatStates :many
+-- Only what changes during a sale, for the live seat map. The states are the
+-- same as in SeatMap.
+SELECT s.id AS seat_id,
+       (CASE WHEN h.status = 'booked' THEN 'sold'
+             WHEN h.expires_at > now() THEN 'held'
+             ELSE 'available' END)::text AS state
+FROM seats s
+LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
+LEFT JOIN holds h ON h.id = c.hold_id
+WHERE s.event_id = @event_id
+ORDER BY s.id;
+
 -- name: OpenQueues :many
 -- The events that people can be waiting for.
 SELECT id, starts_at, sale_starts_at, admit_per_minute

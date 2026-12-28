@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import { serverNow, type Checkout, type Hold, type Section } from "./api";
-import type { Place } from "./admission";
 import { count, countdown, dateTime, money } from "./format";
 import { SeatMap } from "./SeatMap";
 import { useBooking } from "./useBooking";
@@ -59,8 +58,6 @@ export function EventPage({ eventId }: { eventId: string }) {
                 onAuthorized={booking.onAuthorized}
                 onRelease={booking.release}
               />
-            ) : booking.place ? (
-              <InLine place={booking.place} onLeave={booking.leaveQueue} />
             ) : (
               <ChosenSeats
                 sections={seatMap.sections}
@@ -77,23 +74,6 @@ export function EventPage({ eventId }: { eventId: string }) {
       )}
     </>
   );
-}
-
-function InLine({ place, onLeave }: { place: Place; onLeave: () => void }) {
-  return (
-    <>
-      <h2>{place.position ? `You are number ${place.position} in line` : "Joining the line…"}</h2>
-      <p>{waitText(place)}</p>
-      <p>Keep this page open. Your seats are held as soon as it's your turn, unless someone else takes them first.</p>
-      <button type="button" className="action secondary" onClick={onLeave}>Leave the line</button>
-    </>
-  );
-}
-
-function waitText({ position, estimatedWaitSeconds: seconds, reconnecting }: Place): string {
-  if (reconnecting) return position ? "Reconnecting. Your place is saved." : "The waiting room isn't answering. Trying again…";
-  if (seconds === undefined) return "Nobody is being let in right now.";
-  return seconds < 60 ? "Less than a minute to go." : `About ${count(Math.ceil(seconds / 60), "minute")} to go.`;
 }
 
 function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRelease }: {

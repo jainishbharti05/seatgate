@@ -1,4 +1,4 @@
-# Added to compose.yaml by `make load-spike`. Payments always go to fakepay.
+# Added to compose.yaml by `make load-spike` and `make load-sale`. Payments always go to fakepay.
 services:
   # Its own data, so thousands of made-up shoppers don't end up in yours.
   postgres:
@@ -16,7 +16,23 @@ services:
     profiles: [load]
     volumes:
       - ../loadtest:/scripts:ro
-      - ../loadtest/results/spike:/results
+      - ../loadtest/results/${SCENARIO:-spike}:/results
+
+  # The live seat maps that the shoppers have open.
+  pages:
+    image: seatgate-loadtest
+    profiles: [load]
+    command: ["pages", "${EVENT_ID:-}"]
+    environment: &loadtest
+      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+      STRIPE_API_BASE: http://fakepay:8090
+      API_URL: http://web/api
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/healthz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms
 
   # Creates the event before the test and checks the results after it.
   loadtest:
@@ -24,12 +40,12 @@ services:
     build: {context: ../api, target: loadtest}
     profiles: [load]
     environment:
-      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
-      STRIPE_API_BASE: http://fakepay:8090
+      <<: *loadtest
       STRIPE_SECRET_KEY: sk_test_local
+      PAGES_URL: http://pages:9000
       COMMIT: ${COMMIT:-}
       MACHINE: ${MACHINE:-}
-    volumes: ["../loadtest/results/spike:/results:ro"]
+    volumes: ["../loadtest/results/${SCENARIO:-spike}:/results:ro"]
 
 volumes:
   postgres-load-data:

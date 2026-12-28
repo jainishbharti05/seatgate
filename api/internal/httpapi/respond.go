@@ -16,6 +16,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -52,6 +53,8 @@ var publicErrors = []struct {
 	answer *apiError
 }{
 	{event.ErrNotFound, errNotFound},
+	{seatmap.ErrEventNotFound, errNotFound},
+	{seatmap.ErrStopped, errUnavailable},
 	{auth.ErrNoSession, errUnauthenticated},
 	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
 	{hold.ErrEventNotFound, errNotFound},

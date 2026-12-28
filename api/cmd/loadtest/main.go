@@ -1,5 +1,5 @@
 // Command loadtest does the parts of a load test that k6 can't. "event" creates
-// an event to sell, and "check" compares what the shoppers were told with what
+// an event to sell, "pages" keeps the shoppers' live seat maps open, and "check" compares what the shoppers were told with what
 // is in Postgres and at fakepay. loadtest/run.sh runs them around k6.
 package main
 
@@ -38,7 +38,7 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	usage := errors.New("usage: loadtest event | loadtest check EVENT_ID SHOPPERS RESULTS_FOLDER")
+	usage := errors.New("usage: loadtest event spike|sale | loadtest pages EVENT_ID | loadtest check EVENT_ID SHOPPERS RESULTS_FOLDER")
 	if len(args) == 0 {
 		return usage
 	}
@@ -56,13 +56,23 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 	defer pool.Close()
 
 	switch {
-	case args[0] == "event" && len(args) == 1:
-		id, err := createEvent(ctx, pool)
+	case args[0] == "event" && len(args) == 2:
+		sale, ok := sales[args[1]]
+		if !ok {
+			return usage
+		}
+		id, err := createEvent(ctx, pool, sale)
 		if err != nil {
 			return fmt.Errorf("create event: %w", err)
 		}
 		_, err = fmt.Fprintln(out, id)
 		return err
+	case args[0] == "pages" && len(args) == 2:
+		eventID, err := uuid.Parse(args[1])
+		if err != nil {
+			return fmt.Errorf("event id: %w", err)
+		}
+		return servePages(ctx, pool, eventID, getenv("API_URL"))
 	case args[0] == "check" && len(args) == 4:
 		eventID, err := uuid.Parse(args[1])
 		if err != nil {
@@ -94,6 +104,10 @@ func report(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID 
 	}
 
 	r := run{users: users, shoppers: shoppers, serverErrors: measured.value("server_errors", "rate")}
+	// First, because the payments that load waits for change the seats.
+	if r.live, err = readLiveReport(ctx, getenv("PAGES_URL")); err != nil {
+		return fmt.Errorf("read what the pages show: %w", err)
+	}
 	if err := r.load(ctx, pool, cfg, eventID); err != nil {
 		return err
 	}
@@ -107,13 +121,24 @@ func report(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID 
 	return nil
 }
 
-// createEvent adds an event with 500 seats, on sale now. Holds are short, so
+// sale is how one scenario lets people in.
+type sale struct {
+	lobby          time.Duration
+	admitPerMinute int
+}
+
+var sales = map[string]sale{
+	"spike": {0, 100_000},             // no limit in practice
+	"sale":  {30 * time.Second, 1500}, // time for everyone to arrive before it opens
+}
+
+// createEvent adds an event with 500 seats. Holds are short, so
 // abandoned seats come back while the shoppers are still there.
-func createEvent(ctx context.Context, pool *pgxpool.Pool) (id uuid.UUID, err error) {
+func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID, err error) {
 	err = pool.QueryRow(ctx, `
 		WITH event AS (
 			INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-			VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS'), 'Main Hall', now() + interval '1 day', now(), now(), 100000, 20, 60)
+			VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS'), 'Main Hall', now() + interval '1 day', now(), now() + $1, $2, 20, 60)
 			RETURNING id
 		), new_sections AS (
 			INSERT INTO sections (event_id, name, price_cents, position)
@@ -128,6 +153,6 @@ func createEvent(ctx context.Context, pool *pgxpool.Pool) (id uuid.UUID, err err
 			CROSS JOIN generate_series(1, 20) n
 			ORDER BY s.position, r, n
 		)
-		SELECT id FROM event`).Scan(&id)
+		SELECT id FROM event`, s.lobby, s.admitPerMinute).Scan(&id)
 	return id, err
 }

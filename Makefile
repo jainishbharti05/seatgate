@@ -9,7 +9,7 @@ STRIPE_CLI := stripe/stripe-cli:$(STRIPE_CLI_VERSION)
 from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser load-spike lint generate scan hooks
+.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser load-spike load-sale lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -77,6 +77,9 @@ test-browser: web/node_modules ## Hold and buy seats in real browsers (needs Nod
 
 load-spike: ## Day 6 check: a crowd buys 500 seats at once, SHOPPERS=1000 of them (needs Docker)
 	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh spike
+
+load-sale: ## Day 8 check: the same crowd, but it has to wait in line (needs Docker)
+	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh sale
 
 lint: ## Check formatting, common mistakes, go.mod and generated code
 	cd api && test -z "$$(gofmt -l . | tee /dev/stderr)"

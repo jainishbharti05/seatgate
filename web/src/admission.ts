@@ -3,6 +3,7 @@ import { api, ApiError, isUnanswered, serverNow, type QueueStatus } from "./api"
 /** What someone in the waiting room sees. */
 export type Place = {
   position?: number; // missing until the server has given one
+  queueLength?: number;
   estimatedWaitSeconds?: number;
   /** The server didn't answer the last time. The place is kept there. */
   reconnecting: boolean;
@@ -10,71 +11,88 @@ export type Place = {
 
 const RECONNECT_MS = 3000;
 
-const storageKey = (eventId: string) => `seatgate-admission-${eventId}`;
+const admissionKey = (eventId: string) => `seatgate-admission-${eventId}`;
+// The ticket proves the place if the server loses the queue. It is stored, so
+// it survives a reload.
+const ticketKey = (eventId: string) => `seatgate-ticket-${eventId}`;
 
-export const forgetAdmission = (eventId: string) => localStorage.removeItem(storageKey(eventId));
+export const forgetAdmission = (eventId: string) => localStorage.removeItem(admissionKey(eventId));
+export const forgetTicket = (eventId: string) => sessionStorage.removeItem(ticketKey(eventId));
 
 /** An admission that this browser got before and that is still good. */
 function savedAdmission(eventId: string): string | undefined {
   try {
-    const { token, expires } = JSON.parse(localStorage.getItem(storageKey(eventId)) ?? "");
+    const { token, expires } = JSON.parse(localStorage.getItem(admissionKey(eventId)) ?? "");
     return Date.parse(expires) > serverNow() ? token : undefined;
   } catch {
     return undefined;
   }
 }
 
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", stop, { once: true });
-  });
+/** Keeps what the server said, and returns the admission token if there is one. */
+function remember(eventId: string, status: QueueStatus): string | undefined {
+  if (status.status === "waiting") {
+    sessionStorage.setItem(ticketKey(eventId), status.ticket);
+    return undefined;
+  }
+  forgetTicket(eventId);
+  const { admission_token: token, admission_expires_at: expires } = status;
+  localStorage.setItem(admissionKey(eventId), JSON.stringify({ token, expires }));
+  return token;
 }
 
 /**
- * Goes through the waiting room and returns the admission token. That is
- * immediate if there is room. It rejects if the server refuses or on abort.
+ * Returns the admission token if the visitor has one or there is room right
+ * now. Otherwise they are in line, or the waiting room didn't answer, and the
+ * waiting page takes over. It throws if the server refuses.
  */
-export async function getAdmission(eventId: string, onWait: (place: Place) => void, signal: AbortSignal): Promise<string> {
+export async function enter(eventId: string): Promise<string | undefined> {
   const saved = savedAdmission(eventId);
   if (saved) return saved;
+  try {
+    return remember(eventId, await api.joinQueue(eventId));
+  } catch (error) {
+    if (isUnanswered(error)) return undefined;
+    throw error;
+  }
+}
 
+/**
+ * Waits until the visitor is admitted. It throws if the server refuses. After
+ * the signal it does nothing more, and in particular doesn't join again.
+ */
+export async function waitForAdmission(eventId: string, onWait: (place: Place) => void, signal: AbortSignal): Promise<void> {
+  if (savedAdmission(eventId)) return; // another tab was admitted
   let place: Place = { reconnecting: false };
-  let ticket: string | undefined; // set while we have a place
   for (;;) {
-    let next: QueueStatus;
+    let pause = RECONNECT_MS;
+    const ticket = sessionStorage.getItem(ticketKey(eventId));
     try {
-      next = await (ticket === undefined ? api.joinQueue(eventId) : api.pollQueue(eventId, ticket));
+      const status = await (ticket === null ? api.joinQueue(eventId) : api.pollQueue(eventId, ticket));
+      signal.throwIfAborted();
+      if (remember(eventId, status)) return;
+      if (status.status === "waiting") {
+        place = {
+          position: status.position,
+          queueLength: status.queue_length,
+          estimatedWaitSeconds: status.estimated_wait_seconds,
+          reconnecting: false,
+        };
+        pause = status.poll_after_ms;
+      }
     } catch (error) {
       signal.throwIfAborted();
       if (isUnanswered(error)) {
         place = { ...place, reconnecting: true };
-        onWait(place);
-        await pause(RECONNECT_MS, signal);
-      } else if (ticket !== undefined && (error as ApiError).code === "not_queued") {
-        ticket = undefined; // away for too long, so join again
+      } else if (ticket !== null && (error as ApiError).code === "not_queued") {
+        forgetTicket(eventId); // away for too long, so join again
+        continue;
       } else {
         throw error;
       }
-      continue;
     }
-    signal.throwIfAborted();
-    if (next.status === "admitted") {
-      const { admission_token: token, admission_expires_at: expires } = next;
-      localStorage.setItem(storageKey(eventId), JSON.stringify({ token, expires }));
-      return token;
-    }
-    ticket = next.ticket;
-    place = { position: next.position, estimatedWaitSeconds: next.estimated_wait_seconds, reconnecting: false };
     onWait(place);
-    await pause(next.poll_after_ms, signal);
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    signal.throwIfAborted();
   }
 }

@@ -6,12 +6,14 @@ The code is in `api/internal/waitroom`. `make test-waitroom` tests it on real Re
 
 ## What the user goes through
 
-1. They open the event page. If `lobby_opens_at` has passed, the page calls `POST /api/events/{id}/queue`.
+1. They open the event page, choose seats and enter their email. The page calls `POST /api/events/{id}/queue`.
 2. If there is spare capacity and nobody is ahead, the response already contains an admission token. They never see a queue.
-3. Otherwise they get a position, an estimated wait and a queue ticket. The page polls `GET /api/events/{id}/queue` at the interval the server gives.
-4. When admitted, the poll returns an admission token. The page sends it when creating a hold.
+3. Otherwise they get a position, an estimated wait and a queue ticket, and the browser goes to the waiting page, `/events/{id}/wait`. It polls `GET /api/events/{id}/queue` at the interval the server gives.
+4. When admitted, the poll returns an admission token. The browser goes back to the event page, which holds the chosen seats, or asks for others if someone else took them.
 
-The waiting page is a static file, which comes in session 8. Until then the event page itself shows the place in line. Only the small poll request reaches the API, and that path uses Redis but not Postgres. Each API instance reads the event from Postgres at most once every 5 seconds, and if Postgres doesn't answer it uses what it read before.
+The first plan put everyone in line as soon as they opened the event. Now people can look at the seats and choose first, and in a quiet sale nobody notices the waiting room. That is affordable because the live seat map costs the same for 1 and for 2,000 viewers.
+
+The waiting page is a static file that nginx serves, without React. It never asks for the seat map or the event. The chosen seats and the event's name are kept in the browser tab, and so is the ticket, so a reload keeps the place even if Redis loses its data in the meantime. Only the small poll request reaches the API, and that path uses Redis but not Postgres. Each API instance reads the event from Postgres at most once every 5 seconds, and if Postgres doesn't answer it uses what it read before.
 
 ## Order: random before the sale opens, first come first served after
 

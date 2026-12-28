@@ -91,6 +91,9 @@ Each api instance runs one loop per event that someone is watching. Every 250 ms
 
 - On connecting, the browser gets a full `snapshot`, then `delta` messages. After a reconnect it gets a new snapshot, so there is nothing to replay.
 - A comment line is sent every 15 seconds. The load balancer closes idle connections after [60 seconds by default](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html).
+- A viewer whose connection is too slow for the changes gets a new snapshot instead of a growing backlog.
+- When an instance stops, it ends its streams at once and the browsers connect to the other one, each after a random 0.5 to 2.5 seconds.
+- The page closes its stream while it is in the background. Without HTTPS a browser opens only 6 connections to a site, so forgotten tabs would block it.
 - The cost is 4 small queries per second per instance for a watched event, whether 10 or 10,000 people watch. A read took 0.7 ms for 500 seats in a planning test.
 
 [ADR 0009](adr/0009-seat-updates-from-postgres.md) explains why updates are not relayed through Redis.
@@ -109,7 +112,7 @@ Protection is layered, cheapest first:
 | Pool, per process | Connections | Used by |
 | --- | --- | --- |
 | booking (api) | 20 | holds and checkout |
-| read (api) | 4 | events, seat map, bookings, admin, webhook inbox |
+| read (api) | 4 | events, seat map and its live changes, bookings, admin, webhook inbox |
 | worker | 8 | sweeper, payments, webhooks |
 
 Two api instances and one worker use at most 56 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.

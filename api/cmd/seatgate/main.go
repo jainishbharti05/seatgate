@@ -27,6 +27,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
@@ -176,6 +177,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	return serve(ctx, logger, ln, httpapi.New(httpapi.Deps{
 		Logger:   logger,
 		Events:   event.NewService(readPool),
+		Seats:    seatmap.NewHub(ctx, readPool, logger),
 		Holds:    hold.NewService(bookingPool),
 		Payments: payment.NewService(bookingPool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger),
 		Webhooks: payment.NewInbox(readPool, cfg.StripeWebhookSecret),

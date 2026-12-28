@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs one load test: `make load-spike SHOPPERS=500`. It needs only Docker.
+# Runs one load test: `make load-spike SHOPPERS=500` or
+# `make load-sale`. It needs only Docker.
 set -eu
 cd "$(dirname "$0")/.."
 scenario=$1
@@ -13,7 +14,7 @@ rm -f "$results/shoppers.jsonl" "$results/summary.json"
 COMMIT=$(git rev-parse --short HEAD)
 git diff --quiet HEAD || COMMIT="$COMMIT with changes"
 MACHINE="$(docker info --format '{{.OperatingSystem}}, {{.Architecture}}, {{.NCPU}} CPUs') and $(docker info --format '{{.MemTotal}}' | awk '{printf "%.0f GB", $1 / 1024 ^ 3}') for Docker"
-export COMMIT MACHINE
+export COMMIT MACHINE SCENARIO="$scenario"
 
 echo "Starting SeatGate with its own database for load tests"
 $compose up --build --detach --wait --remove-orphans --quiet-pull web worker redis fakepay
@@ -22,9 +23,12 @@ $compose up --build --detach --wait --remove-orphans --quiet-pull web worker red
 $compose restart web
 $compose exec -T web sh -c 'until wget -q -O /dev/null http://127.0.0.1/api/events; do sleep 1; done'
 $compose build --quiet loadtest
-event=$($compose run --rm --no-deps -T loadtest event)
+event=$($compose run --rm --no-deps -T loadtest event "$scenario")
+# The live seat maps that the shoppers have open. k6 can't read them itself.
+EVENT_ID="$event" $compose up --detach --wait --no-deps pages
+trap '$compose rm --stop --force pages >/dev/null 2>&1' EXIT
 
-echo "$SHOPPERS shoppers want 500 seats. This takes about 2 minutes."
+echo "$SHOPPERS shoppers want 500 seats. This takes 2 to 4 minutes."
 # As the current user, so the files in results/ belong to you.
 $compose run --rm --no-deps -T --user "$(id -u):$(id -g)" -e SHOPPERS="$SHOPPERS" -e EVENT_ID="$event" \
     k6 run --quiet --log-format raw --console-output /results/shoppers.jsonl "/scripts/$scenario.js"

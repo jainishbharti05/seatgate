@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/stretchr/testify/require"
@@ -25,12 +26,26 @@ func cleanRun() run {
 			{HoldID: holdA, SeatIDs: []int64{1, 2}, TotalCents: 10000, ProviderRef: "pi_a"},
 			{HoldID: holdB, SeatIDs: []int64{3}, TotalCents: 5000, ProviderRef: "pi_b"},
 		},
-		captured: map[string]int64{"pi_a": 10000, "pi_b": 5000},
+		captured:       map[string]int64{"pi_a": 10000, "pi_b": 5000},
+		admitPerMinute: 60,
+		live:           liveReport{Compared: 1},
 	}
 }
 
 func TestCheckAcceptsACleanRun(t *testing.T) {
 	for _, r := range check(cleanRun()) {
+		require.Empty(t, r.problems, r.name)
+	}
+}
+
+func TestTheRateAllowsTheFirstSecondAtOnce(t *testing.T) {
+	r := cleanRun()
+	r.hasLobby = true
+	for i := range r.shoppers {
+		r.shoppers[i].AdmittedUntil = time.Unix(int64(1000+max(0, i-1)), 0)
+		r.shoppers[i].Waited = true
+	}
+	for _, r := range check(r) {
 		require.Empty(t, r.problems, r.name)
 	}
 }
@@ -72,6 +87,20 @@ func TestCheckNoticesProblems(t *testing.T) {
 		"payments that never finish": {func(r *run) {
 			r.unfinished = 1
 		}, checkFinished},
+		"people were let in too fast": {func(r *run) {
+			for i := range r.shoppers { // 1 at once and 1 per second are allowed
+				r.shoppers[i].AdmittedUntil = time.Unix(int64(1000+i/2), 0)
+			}
+		}, checkRate},
+		"an open page shows the wrong seats": {func(r *run) {
+			r.live.Wrong = 1
+		}, checkLive},
+		"no page was open": {func(r *run) {
+			r.live.Compared = 0
+		}, checkLive},
+		"nobody had to wait in a sale with a lobby": {func(r *run) {
+			r.hasLobby = true
+		}, checkReports},
 		"too many server errors": {func(r *run) {
 			r.serverErrors = 0.001
 		}, checkErrors},

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 	"uuid"
@@ -21,6 +22,9 @@ type shopper struct {
 	HoldID  uuid.UUID `json:"hold_id"`
 	SeatIDs []int64   `json:"seat_ids"`
 	Late    bool      `json:"late"` // an abandoned hold was still open 1 second after its end
+	// When the admission ends, which is a fixed time after it began.
+	AdmittedUntil time.Time `json:"admitted_until"`
+	Waited        bool      `json:"waited"` // was not let in at once
 }
 
 const confirmed = "confirmed"
@@ -57,6 +61,9 @@ type run struct {
 	violations     int              // rows that the audit queries returned
 	unfinished     int              // holds and payments that never ended
 	slowestRelease time.Duration    // of an expired hold, by the sweeper
+	admitPerMinute int
+	hasLobby       bool
+	live           liveReport
 }
 
 type result struct {
@@ -71,6 +78,8 @@ const (
 	checkCaptures  = "The money at fakepay equals the bookings in Postgres"
 	checkAudits    = "The audit queries find nothing"
 	checkExpiry    = "Every abandoned hold was over within a second of its end"
+	checkRate      = "Nobody was let in faster than the admission rate allows"
+	checkLive      = "The pages that stayed open show the same seats as Postgres"
 	checkFinished  = "Every hold and payment came to an end"
 	checkErrors    = "Fewer than 0.1% of requests failed on our side"
 )
@@ -127,6 +136,16 @@ func check(r run) []result {
 		}
 	}
 
+	var rate, live []string
+	if problem := fasterThan(r.admitPerMinute, r.shoppers); problem != "" {
+		rate = append(rate, problem)
+	}
+	if r.hasLobby && !slices.ContainsFunc(r.shoppers, func(s shopper) bool { return s.Waited }) {
+		reports = append(reports, "nobody had to wait, so the waiting room was not tested")
+	}
+	if r.live.Wrong > 0 || r.live.Compared == 0 {
+		live = append(live, fmt.Sprintf("%d of %d are wrong", r.live.Wrong, r.live.Compared))
+	}
 	if r.violations > 0 {
 		audits = append(audits, fmt.Sprintf("%d rows", r.violations))
 	}
@@ -142,10 +161,37 @@ func check(r run) []result {
 		{checkCaptures, captures},
 		{checkAudits, audits},
 		{checkExpiry, expiry},
+		{checkRate, rate},
+		{checkLive, live},
 		{checkFinished, finished},
 		{checkErrors, serverErrors},
 		{checkReports, reports},
 	}
+}
+
+// fasterThan looks at every span of time in which people were let in. The rate
+// allows one second's worth at once, and then so many per second. The times are
+// cut to whole seconds, so a span can be up to one second longer than it looks.
+func fasterThan(perMinute int, shoppers []shopper) string {
+	admitted := map[int64]int{}
+	for _, s := range shoppers {
+		if !s.AdmittedUntil.IsZero() {
+			admitted[s.AdmittedUntil.Unix()]++
+		}
+	}
+	seconds := slices.Sorted(maps.Keys(admitted))
+	burst := (perMinute + 59) / 60
+	for i, from := range seconds {
+		people := 0
+		for _, to := range seconds[i:] {
+			people += admitted[to]
+			span := int(to-from) + 1
+			if allowed := burst + (perMinute*span+59)/60; people > allowed {
+				return fmt.Sprintf("%d people in %d seconds, and %d are allowed", people, span, allowed)
+			}
+		}
+	}
+	return ""
 }
 
 func sameSeats(a, b []int64) bool {
