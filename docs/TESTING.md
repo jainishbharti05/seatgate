@@ -46,9 +46,11 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Live seat map:** on real Postgres, a viewer gets every seat and then only changes, a slow viewer gets every seat again, 200 viewers cause no more reads than one, and streams outlast the timeouts of the server but end at once when it stops.
 
+**Rate limits:** four limiters on one Redis let exactly the allowed number through, and a Redis that is gone or silent doesn't open the limit or slow requests down.
+
 **HTTP:** responses are validated against `openapi.yaml`, so the file can't drift from the code.
 
-**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
+**Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
 
 **Real Stripe:** `make test-stripe` makes the same calls to `fakepay` and to the Stripe sandbox, and expects the same answers. It covers create, decline, 3D Secure, capture, cancel, refund and list. The sandbox half is run by hand with the key from `.env`. It is not in CI, so no key is stored on GitHub. Stripe's own card form is tried by hand after `make up-stripe`.
 
@@ -62,7 +64,7 @@ k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandb
 | --- | --- | --- |
 | `spike` | All users arrive in 10 seconds. The waiting room admits 100,000 people a minute, which is no limit here. 500 seats. | Do bookings stay correct when nothing protects them? |
 | `sale` | The same users with a lobby of 30 seconds and an admission rate of 1,500 per minute | Does the waiting room keep latency flat? |
-| `limits` | A few users going far too fast | Do rate limits and 429 work? |
+| `limits` | A few users going far too fast, then the same with Postgres paused and with Redis stopped | Do rate limits and 429 work, and can others still buy? |
 
 Each virtual user signs in, queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
 
@@ -95,6 +97,13 @@ Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest
 Every published number states the machine, the user count and the commit.
 
 All k6 users share one IP address. The per-IP limit is raised by configuration for these runs, and the README says so.
+
+`limits` is different, because it is about single answers and not about a crowd. `loadtest/limits.js` runs in four steps, and `run.sh` pauses Postgres and stops Redis between them. It uses the normal limits and checks that:
+
+- someone who buys at a normal pace never sees a 429,
+- an account or an address that goes too fast gets 429 with `Retry-After`, and is served again after that time,
+- with Postgres paused, bookings above the cap are refused within half a second instead of waiting,
+- with Redis stopped, someone with an admission token still buys a seat, and the rate limits still hold.
 
 ## Redis locks compared with Postgres holds
 

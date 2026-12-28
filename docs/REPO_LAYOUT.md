@@ -43,7 +43,7 @@ seatgate/
   deploy/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
     compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
-    compose.load.yaml     added by `make load-spike` and `make load-sale`: k6 and a separate database
+    compose.load.yaml     added by the `make load-...` commands: k6 and a separate database
     compose.observability.yaml
     nginx/
     terraform/
