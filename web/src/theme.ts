@@ -1,6 +1,6 @@
 // Light and dark mode. styles.css has the colours, and follows the computer
-// unless data-theme on the <html> element says otherwise. A line in index.html
-// and wait.html sets that before anything is drawn, so no page flashes.
+// unless data-theme on the <html> element says otherwise. public/theme.js
+// sets that before anything is drawn, so no page flashes.
 
 export type Theme = "light" | "dark";
 

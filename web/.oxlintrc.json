@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "jsx-a11y", "import", "promise"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "eqeqeq": "error",
+    "no-shadow": "error",
+    "typescript/no-explicit-any": "error",
+    "import/no-cycle": "error",
+    "react/exhaustive-deps": "error",
+    "react/refs": "error",
+    "react/rules-of-hooks": "error",
+
+    // It also refuses loading data in an effect, which is what our pages do.
+    "react/set-state-in-effect": "off",
+    // The code field takes the focus only after the visitor asked for a code.
+    "jsx-a11y/no-autofocus": "off",
+    // Screen readers treat role="status" and role="group" like the tags it asks for.
+    "jsx-a11y/prefer-tag-over-role": "off"
+  }
+}

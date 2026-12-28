@@ -764,3 +764,17 @@ func TestAnEventForAnUnknownPaymentIsSetAside(t *testing.T) {
 	s.work()
 	require.Equal(t, 1, testdb.QueryOne[int](t, s.pool, `SELECT count(*) FROM webhook_events WHERE processed_at IS NOT NULL`))
 }
+
+func TestOldWebhooksAreForgottenOnceTheyAreProcessed(t *testing.T) {
+	s := newShop(t)
+	testdb.Exec(t, s.pool, `
+		INSERT INTO webhook_events (event_id, type, payload, processed_at) VALUES
+			('evt_old', 'x', '{}', now() - interval '31 days'),
+			('evt_new', 'x', '{}', now() - interval '29 days')`)
+	testdb.Exec(t, s.pool, `
+		INSERT INTO webhook_events (event_id, type, payload, received_at) VALUES ('evt_stuck', 'x', '{}', now() - interval '1 year')`)
+	deleted, err := s.payments.DeleteOldWebhooks(t.Context())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+	require.Equal(t, "evt_new evt_stuck", testdb.QueryOne[string](t, s.pool, `SELECT string_agg(event_id, ' ' ORDER BY event_id) FROM webhook_events`))
+}

@@ -40,7 +40,5 @@ func (s *server) writeBooking(w http.ResponseWriter, r *http.Request, b booking.
 		s.writeError(w, r, err)
 		return
 	}
-	// Whoever has the codes gets in, so no copy stays in the browser's cache.
-	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, r, http.StatusOK, b)
 }

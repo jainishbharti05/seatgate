@@ -18,7 +18,8 @@ const auditWindow = 24 * time.Hour
 
 // Audit looks for what should be impossible: seats sold twice, claims that
 // disagree with their hold, and money taken without a booking. It logs each
-// problem as an error, refunds the money, and returns how many it found.
+// problem as an error, refunds the money, and returns how many it found. With an
+// error it could not check everything, and problems is what it found until then.
 func (s *Service) Audit(ctx context.Context) (problems int, err error) {
 	inDatabase, err := s.auditDatabase(ctx)
 	if err != nil {
@@ -26,11 +27,15 @@ func (s *Service) Audit(ctx context.Context) (problems int, err error) {
 	}
 	atStripe, err := s.auditStripe(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("audit stripe: %w", err)
+		err = fmt.Errorf("audit stripe: %w", err)
 	}
 	problems = inDatabase + atStripe
-	auditViolations.Record(ctx, int64(problems))
-	return problems, nil
+	// The alert depends on this number. Problems count even if the rest could not
+	// be checked, but only a complete audit may say that there are none.
+	if err == nil || problems > 0 {
+		auditViolations.Record(ctx, int64(problems))
+	}
+	return problems, err
 }
 
 func (s *Service) auditDatabase(ctx context.Context) (problems int, err error) {
@@ -78,6 +83,7 @@ func (s *Service) auditStripe(ctx context.Context) (problems int, err error) {
 		return 0, err
 	}
 	var unknown []string
+	var failed []error // one payment that can't be checked doesn't stop the others
 	// The database is read after Stripe, so it can only be further along.
 	for _, pi := range paid {
 		var paymentID *uuid.UUID
@@ -90,11 +96,13 @@ func (s *Service) auditStripe(ctx context.Context) (problems int, err error) {
 			continue
 		}
 		if err != nil {
-			return problems, err
+			failed = append(failed, fmt.Errorf("%s: %w", pi.ID, err))
+			continue
 		}
 		found, err := s.refundUnbooked(ctx, pi, p)
 		if err != nil {
-			return problems, err
+			failed = append(failed, fmt.Errorf("%s: %w", pi.ID, err))
+			continue
 		}
 		if found {
 			problems++
@@ -105,7 +113,7 @@ func (s *Service) auditStripe(ctx context.Context) (problems int, err error) {
 		// refund here could take away a booking that is fine.
 		s.logger.WarnContext(ctx, "audit: paid PaymentIntents that this database doesn't know, left alone", "provider_refs", unknown)
 	}
-	return problems, nil
+	return problems, errors.Join(failed...)
 }
 
 // refundUnbooked refunds a paid PaymentIntent if it belongs to no booking.

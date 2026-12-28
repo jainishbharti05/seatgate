@@ -56,6 +56,9 @@ const (
 	// adminSignInLimit is how many passwords one address can try in a minute.
 	adminSignInLimit = 10
 
+	// writeTimeout is well above requestTimeout in package httpapi, so it only
+	// ends answers to clients that hardly read them. The live seat map sets its own.
+	writeTimeout    = 30 * time.Second
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
 	cleanupInterval = time.Hour
@@ -161,8 +164,8 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 	jobs.Go(func() { worker.Every(ctx, logger, "admit people", admitInterval, admitter.Admit) })
 	jobs.Go(func() { worker.Every(ctx, logger, "set expiry of queues", expiryInterval, admitter.SetExpiry) })
-	if cfg.SMTPAddr != "" {
-		outbox := email.NewOutbox(pool, email.NewSMTP(cfg.SMTPAddr), logger)
+	if cfg.SMTP.Addr != "" {
+		outbox := email.NewOutbox(pool, email.NewSMTP(cfg.SMTP), logger)
 		jobs.Go(func() { worker.Every(ctx, logger, "send emails", emailInterval, outbox.Work) })
 		jobs.Go(func() {
 			worker.Every(ctx, logger, "delete expired emails", expiryInterval, func(ctx context.Context) error {
@@ -187,6 +190,15 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 			deleted, err := idempotency.DeleteOld(ctx, pool)
 			if deleted > 0 {
 				logger.Info("deleted old idempotency keys", "count", deleted)
+			}
+			return err
+		})
+	})
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "delete old webhooks", cleanupInterval, func(ctx context.Context) error {
+			deleted, err := payments.DeleteOldWebhooks(ctx)
+			if deleted > 0 {
+				logger.Info("deleted old webhooks", "count", deleted)
 			}
 			return err
 		})
@@ -398,6 +410,7 @@ func serve(ctx context.Context, logger *slog.Logger, ln net.Listener, handler ht
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second, // closes clients that send headers very slowly
 		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}

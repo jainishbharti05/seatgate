@@ -111,7 +111,7 @@ Protection is layered, cheapest first:
 3. **The waiting room** limits how many people can call the booking endpoints.
 4. **A limit on requests in progress** on booking endpoints. When it is full, the API answers 429 with `Retry-After`.
 5. **Separate Postgres pools**, so seat map reads can't starve bookings.
-6. **Timeouts** on every query, lock wait and Stripe call.
+6. **Timeouts** on every query, lock wait and Stripe call, and on clients that send or read very slowly. Postgres ends a transaction that does nothing for 10 seconds, so an instance that hangs can't keep seats locked.
 
 | Pool, per process | Connections | Used by |
 | --- | --- | --- |
@@ -161,6 +161,9 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 - Shoppers sign in with a 6-digit code by email. It works once, for 10 minutes and 5 attempts, and only its hash is kept. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) has the details and the limits.
 - A ticket's code is a random number and a signature, without personal data. Only the buyer can load it from the api, and the answer may not be stored by caches. [ADR 0017](adr/0017-signed-ticket-codes.md) has the details and the limits.
 - Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Only Docker Compose turns `Secure` off, because localhost has no HTTPS. Changing requests also go through Go's `http.CrossOriginProtection`.
+- nginx sends a Content-Security-Policy. Pages run only our own scripts and Stripe's, and no other website can show them in a frame. The rules for Stripe come from its documentation and still have to be tried with the real card form.
+- Answers of the api are not stored by caches, except posters.
+- CI looks for known security holes in our libraries, and for secrets in the git history.
 - Card details go from the browser to Stripe and never reach our server.
 - Webhook signatures are checked against the raw body. Requests larger than 64 KB are rejected.
 - The client IP is the last entry of `X-Forwarded-For`, which our own load balancer sets. The api must not be reachable without one.

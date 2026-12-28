@@ -9,6 +9,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/fakepay"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/testotel"
 )
 
 func (s *shop) audit(wantProblems int) {
@@ -24,6 +25,27 @@ func (s *shop) takeMoney(ref string) {
 	s.fake.Change(ref, func(pi *fakepay.Intent) {
 		pi.Status, pi.AmountReceived, pi.AmountCapturable = "succeeded", pi.Amount, 0
 	})
+}
+
+// checkoutWithSpare ends with two PaymentIntents for one payment, because the
+// answer to the first one was an error.
+func (s *shop) checkoutWithSpare() (h hold.Hold, spare string) {
+	s.t.Helper()
+	user, h := s.hold()
+	s.fake.Break("create", fakepay.ErrorAfter)
+	_, _, err := s.payments.Checkout(s.t.Context(), "checkout-key", user, h.ID)
+	require.Error(s.t, err)
+	s.fake.Fix("create")
+	_, _, err = s.payments.Checkout(s.t.Context(), "checkout-key", user, h.ID)
+	require.NoError(s.t, err)
+	ref := s.ref(h)
+	for _, pi := range s.fake.Intents() {
+		if pi.ID != ref && pi.Metadata["payment_id"] == s.fake.Intent(ref).Metadata["payment_id"] {
+			spare = pi.ID
+		}
+	}
+	require.NotEmpty(s.t, spare)
+	return h, spare
 }
 
 func TestTheAuditLeavesGoodPaymentsAlone(t *testing.T) {
@@ -79,21 +101,8 @@ func TestTheAuditRefundsMoneyTakenWithoutABooking(t *testing.T) {
 // one is stored, and the other must not cost anyone money.
 func TestTheAuditRefundsASecondPaymentIntent(t *testing.T) {
 	s := newShop(t)
-	user, h := s.hold()
-	s.fake.Break("create", fakepay.ErrorAfter)
-	_, _, err := s.payments.Checkout(t.Context(), "checkout-key", user, h.ID)
-	require.Error(t, err)
-	s.fake.Fix("create")
-	_, _, err = s.payments.Checkout(t.Context(), "checkout-key", user, h.ID)
-	require.NoError(t, err)
+	h, spare := s.checkoutWithSpare()
 	ref := s.ref(h)
-	var spare string
-	for _, pi := range s.fake.Intents() {
-		if pi.ID != ref {
-			spare = pi.ID
-		}
-	}
-	require.NotEmpty(t, spare)
 	require.NoError(t, s.fake.Pay(ref))
 	s.deliver(authorized)
 	s.work()
@@ -127,9 +136,48 @@ func TestTheAuditReportsDamagedData(t *testing.T) {
 	require.Contains(t, s.logs.String(), `"level":"ERROR"`)
 }
 
-func TestTheAuditSaysWhenItCouldNotAskStripe(t *testing.T) {
+// While Stripe is down, a seat that was sold twice must still raise the alert, and
+// an audit that could not look everywhere must not end one.
+func TestTheAuditReportsWhatItFoundWhenStripeIsDown(t *testing.T) {
+	testotel.Start()
 	s := newShop(t)
+	_, h := s.hold()
 	s.fake.Break("list", fakepay.ErrorBefore)
-	_, err := s.payments.Audit(t.Context())
+	testdb.Exec(t, s.pool, `UPDATE seat_claims SET live = false WHERE hold_id = $1`, h.ID)
+	problems, err := s.payments.Audit(t.Context())
 	require.Error(t, err)
+	require.Equal(t, 2, problems)
+	violations := func() float64 {
+		n, _ := testotel.Value(t, "seatgate.audit.violations")
+		return n
+	}
+	require.EqualValues(t, 2, violations())
+
+	testdb.Exec(t, s.pool, `UPDATE seat_claims SET live = true WHERE hold_id = $1`, h.ID)
+	_, err = s.payments.Audit(t.Context())
+	require.Error(t, err)
+	require.EqualValues(t, 2, violations())
+	s.fake.Fix("list")
+	s.audit(0)
+	require.Zero(t, violations())
+}
+
+func TestOneFailedRefundDoesNotStopTheAudit(t *testing.T) {
+	s := newShop(t)
+	// The worker refunds this one later, so the audit doesn't need Stripe for it.
+	user, h, ref := s.checkout()
+	require.NoError(t, s.holds.Release(t.Context(), user, h.ID))
+	s.work()
+	s.takeMoney(ref)
+	// Newer, so the audit comes to it first. Its refund fails.
+	_, spare := s.checkoutWithSpare()
+	s.takeMoney(spare)
+	s.fake.Break("refund", fakepay.ErrorBefore)
+
+	problems, err := s.payments.Audit(t.Context())
+	require.ErrorContains(t, err, spare)
+	require.Equal(t, 1, problems)
+	s.fake.Fix("refund")
+	s.work()
+	require.Equal(t, "refunded", s.state(h)[2])
 }

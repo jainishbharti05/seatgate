@@ -4,10 +4,8 @@ import type { Appearance, Stripe } from "@stripe/stripe-js";
 import { loadStripe } from "@stripe/stripe-js/pure";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTheme } from "./Bar";
-import { isAuthorized, type CardFormProps } from "./cardForm";
+import { CARD_FORM_ERROR, isAuthorized, type CardFormProps } from "./cardForm";
 import { money } from "./format";
-
-const LOAD_ERROR = "The card form could not be loaded. Check your connection and reload the page. Your seats stay held until the timer ends.";
 
 // The fields are in Stripe's own frame, so our stylesheet can't reach them.
 // These are its colours --ink, --alert and --bg.
@@ -53,7 +51,7 @@ export default function StripeForm(props: CardFormProps) {
 
   const theme = useTheme();
 
-  if (failed) return <p className="card-error" role="alert">{LOAD_ERROR}</p>;
+  if (failed) return <p className="card-error" role="alert">{CARD_FORM_ERROR}</p>;
   if (!stripe) return <p>Loading the card form…</p>;
   return (
     <Elements stripe={stripe} options={{ clientSecret, appearance: APPEARANCE[theme] }}>
@@ -75,15 +73,15 @@ function CardFields({ amountCents, onAuthorized }: CardFormProps) {
     setWorking(true);
     setError(undefined);
     try {
-      const { error, paymentIntent } = await stripe.confirmPayment({
+      const { error: refusal, paymentIntent } = await stripe.confirmPayment({
         elements,
         // Cards that need the bank's approval normally ask in a window on this
         // page. The address is for banks that insist on their own.
         redirect: "if_required",
         confirmParams: { return_url: location.origin + location.pathname },
       });
-      if (isAuthorized(paymentIntent?.status) || isAuthorized(error?.payment_intent?.status)) return onAuthorized();
-      setError(error?.message ?? "The payment did not go through. Try again or use another card.");
+      if (isAuthorized(paymentIntent?.status) || isAuthorized(refusal?.payment_intent?.status)) return onAuthorized();
+      setError(refusal?.message ?? "The payment did not go through. Try again or use another card.");
     } catch {
       setError("Stripe is not answering. Try again, you won't pay twice.");
     }
@@ -95,7 +93,7 @@ function CardFields({ amountCents, onAuthorized }: CardFormProps) {
       <PaymentElement
         options={{ layout: "tabs", wallets: { applePay: "never", googlePay: "never", link: "never" } }}
         onReady={() => setReady(true)}
-        onLoadError={() => setError(LOAD_ERROR)}
+        onLoadError={() => setError(CARD_FORM_ERROR)}
       />
       {error && <p className="card-error" role="alert">{error}</p>}
       <button type="submit" className="action" disabled={!ready || working}>

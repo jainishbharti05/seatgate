@@ -37,7 +37,6 @@ func (s *server) writeQueueStatus(w http.ResponseWriter, r *http.Request, status
 		s.writeError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store") // it has a token for one person
 	s.writeJSON(w, r, http.StatusOK, status)
 }
 

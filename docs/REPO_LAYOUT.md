@@ -8,6 +8,7 @@ seatgate/
   .env.example
   .gitignore
   .github/workflows/      ci.yml (tests), loadtest.yml (started by hand)
+  .github/dependabot.yml  a pull request with library updates once a month
   .githooks/              pre-commit secret scan, turned on with `make hooks`
   api/
     go.mod                module github.com/jainishbharti05/seatgate/api
@@ -86,6 +87,10 @@ TOKEN_KEY=
 TICKET_KEY=
 
 SMTP_ADDR=localhost:1025
+# Only for a real mail service
+SMTP_USERNAME=
+SMTP_PASSWORD=
+EMAIL_FROM=
 PUBLIC_URL=http://localhost:8080
 # Only for load tests
 SKIP_SIGN_IN_CODE=

@@ -21,3 +21,8 @@ UPDATE webhook_events SET processed_at = now(), last_error = NULL WHERE event_id
 
 -- name: RecordWebhookFailure :exec
 UPDATE webhook_events SET last_error = @last_error WHERE event_id = @event_id;
+
+-- name: DeleteOldWebhookEvents :execrows
+-- Stripe sends an event again for at most three days. After that the row only
+-- helps to find out what happened. Events that were never processed stay.
+DELETE FROM webhook_events WHERE processed_at < now() - interval '30 days';

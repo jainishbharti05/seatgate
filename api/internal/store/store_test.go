@@ -36,6 +36,14 @@ func TestMigrateIsSafeToRunFromSeveralInstancesAtOnce(t *testing.T) {
 	require.True(t, exists)
 }
 
+// A process that hangs in a transaction must not keep seats locked for ever.
+func TestPostgresEndsTransactionsThatDoNothing(t *testing.T) {
+	pool, err := store.NewPool(t.Context(), testdb.EmptyDatabase(t), 1)
+	require.NoError(t, err)
+	defer pool.Close()
+	require.Equal(t, "10s", testdb.QueryOne[string](t, pool, "SHOW idle_in_transaction_session_timeout"))
+}
+
 func TestMigrationsCanBeUndoneAndRedone(t *testing.T) {
 	url := testdb.EmptyDatabase(t)
 	conn, err := sql.Open("pgx", url)

@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { serverNow, type Checkout, type Event, type Hold, type Section } from "./api";
 import { Artwork } from "./artwork";
 import { Bar } from "./Bar";
+import { CARD_FORM_ERROR } from "./cardForm";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { count, countdown, dayAndTime, money, price, seatNumbers } from "./format";
 import { isOnSale } from "./listing";
 import { SeatMap } from "./SeatMap";
@@ -129,9 +131,11 @@ function HeldSeats({ hold, event, email, checkout, sections, busy, onPay, onAuth
         </p>
       </section>
       {hold.status === "paying" && checkout ? (
-        <Suspense fallback={<p>Loading the card form…</p>}>
-          <CardForm clientSecret={checkout.client_secret} amountCents={checkout.amount_cents} onAuthorized={onAuthorized} />
-        </Suspense>
+        <ErrorBoundary fallback={<p className="card-error" role="alert">{CARD_FORM_ERROR}</p>}>
+          <Suspense fallback={<p>Loading the card form…</p>}>
+            <CardForm clientSecret={checkout.client_secret} amountCents={checkout.amount_cents} onAuthorized={onAuthorized} />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <button type="button" className="action" disabled={busy} onClick={onPay}>
           {busy ? "One moment…" : "Go to payment"}

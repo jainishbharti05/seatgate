@@ -2,12 +2,14 @@ package config_test
 
 import (
 	"log/slog"
+	"net/mail"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/jainishbharti05/seatgate/api/internal/config"
+	"github.com/jainishbharti05/seatgate/api/internal/email"
 )
 
 // bcryptHash is what `htpasswd -B` prints for some password.
@@ -24,6 +26,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 		DatabaseURL: "postgres://x", HTTPAddr: ":8080", LogLevel: slog.LevelInfo, SecureCookies: true,
 		IPLimitPerMinute: 1200, SignInLimitPerMinute: 60, TraceRatio: 1,
 		TMDBAPIBase: "https://api.themoviedb.org",
+		SMTP:        email.SMTPConfig{From: mail.Address{Name: "SeatGate", Address: "tickets@seatgate.example"}},
 	}, cfg)
 }
 
@@ -37,7 +40,8 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
 		"METRICS_ADDR": ":9464", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318", "TRACE_RATIO": "0.05",
-		"SHUTDOWN_DELAY": "15s", "SMTP_ADDR": "localhost:1025", "SKIP_SIGN_IN_CODE": "true", "TMDB_READ_TOKEN": "eyJ-for-tests", "TMDB_API_BASE": "http://localhost:8091",
+		"SHUTDOWN_DELAY": "15s", "SMTP_ADDR": "mail.example:587", "SMTP_USERNAME": "seatgate", "SMTP_PASSWORD": "secret", "EMAIL_FROM": "The Hall <hall@tickets.example>",
+		"SKIP_SIGN_IN_CODE": "true", "TMDB_READ_TOKEN": "eyJ-for-tests", "TMDB_API_BASE": "http://localhost:8091",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -47,8 +51,12 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		TicketKey: []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"), PublicURL: "https://tickets.example",
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
-		SMTPAddr: "localhost:1025", SkipSignInCode: true,
-		AdminUsername: "boss", AdminPasswordHash: []byte(bcryptHash),
+		SMTP: email.SMTPConfig{
+			Addr: "mail.example:587", Username: "seatgate", Password: "secret",
+			From: mail.Address{Name: "The Hall", Address: "hall@tickets.example"},
+		},
+		SkipSignInCode: true,
+		AdminUsername:  "boss", AdminPasswordHash: []byte(bcryptHash),
 		MetricsAddr: ":9464", TracesEndpoint: "http://localhost:4318", TraceRatio: 0.05,
 		ShutdownDelay: 15 * time.Second,
 		TMDBReadToken: "eyJ-for-tests", TMDBAPIBase: "http://localhost:8091",
@@ -60,7 +68,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "TICKET_KEY": "short", "PUBLIC_URL": "localhost:8080", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
 		"ADMIN_PASSWORD_HASH": "my password", "OTEL_EXPORTER_OTLP_ENDPOINT": "localhost:4318", "TRACE_RATIO": "5",
-		"SHUTDOWN_DELAY": "15", "SMTP_ADDR": "localhost", "SKIP_SIGN_IN_CODE": "perhaps", "TMDB_READ_TOKEN": "0123456789",
+		"SHUTDOWN_DELAY": "15", "SMTP_ADDR": "localhost", "SMTP_PASSWORD": "mail secret", "EMAIL_FROM": "nobody", "SKIP_SIGN_IN_CODE": "perhaps", "TMDB_READ_TOKEN": "0123456789",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
@@ -78,6 +86,9 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "ADMIN_PASSWORD_HASH")
 	require.ErrorContains(t, err, "TMDB_READ_TOKEN")
 	require.ErrorContains(t, err, "SMTP_ADDR")
+	require.ErrorContains(t, err, "SMTP_USERNAME")
+	require.ErrorContains(t, err, "EMAIL_FROM")
+	require.NotContains(t, err.Error(), "mail secret")
 	require.ErrorContains(t, err, "SKIP_SIGN_IN_CODE")
 	require.NotContains(t, err.Error(), "my password")
 	require.NotContains(t, err.Error(), "0123456789")

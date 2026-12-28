@@ -622,6 +622,8 @@ RETURNING w.event_id, w.type, w.payload, w.attempts;
 UPDATE webhook_events SET processed_at = now() WHERE event_id = @event_id;
 ```
 
+The worker deletes events 30 days after they were processed. Stripe sends one again for at most three days.
+
 ## Sign-in codes and emails
 
 These two tables came with migration `00006`. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) explains them.

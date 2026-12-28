@@ -3,6 +3,9 @@
 # OBSERVE=1 adds Jaeger, Prometheus and Grafana to any command that starts SeatGate.
 COMPOSE := docker compose -f deploy/compose.yaml $(if $(OBSERVE),-f deploy/compose.observability.yaml)
 export OBSERVERS := $(if $(OBSERVE),jaeger prometheus grafana)
+# STATICCHECK finds likely bugs, GOVULNCHECK calls to code with known security holes.
+STATICCHECK := go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
 GITLEAKS := docker run --rm -v "$(CURDIR):/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner
 export STRIPE_CLI_VERSION := v1.57.0
@@ -14,7 +17,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-cancel test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-cancel load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
+.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-cancel test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-cancel load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint lint-web audit generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -94,7 +97,7 @@ web: web/node_modules ## Run the web app on localhost:5173 and reload it on chan
 
 test-browser: web/node_modules ## Hold and buy seats in real browsers (needs Node and `make up`)
 	@test -n "$$CHROMIUM_PATH" || (cd web && npx playwright install chromium)
-	cd web && npm run typecheck && npm run test:browser
+	cd web && npm run test:browser
 
 test-alerts: ## Test the alert rules with made-up numbers (needs Docker)
 	docker run --rm -v "$(CURDIR)/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts.test.yml
@@ -139,9 +142,18 @@ lint: ## Check formatting, common mistakes, go.mod and generated code
 	cd api && test -z "$$(gofmt -l . | tee /dev/stderr)"
 	cd api && go vet ./...
 	cd api && go vet -tags lockbench ./...
+	cd api && $(STATICCHECK) ./...
+	cd api && $(STATICCHECK) -tags lockbench ./...
 	@cd api && ! go list -deps ./cmd/... | grep lockbench || { echo "the real service must not contain the Redis-lock version"; exit 1; }
 	cd api && go mod tidy -diff
 	cd api && $(SQLC) diff
+
+lint-web: web/node_modules ## Check the types and common mistakes in web/ (needs Node)
+	cd web && npm run typecheck && npm run lint
+
+audit: ## Look for known security holes in the libraries we use (needs Node)
+	cd api && $(GOVULNCHECK) ./...
+	cd web && npm audit
 
 generate: ## Rebuild the Go code for the SQL in api/db/queries
 	cd api && $(SQLC) generate

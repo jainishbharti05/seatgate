@@ -273,8 +273,8 @@ export const seatStreamUrl = (eventId: string) => `/api/events/${id(eventId)}/se
 export const api = {
   getSession: () => request<User>("GET", "/session"),
   /** Sends a code to this address. The id is new for each code, and signIn needs it. */
-  requestCode: (id: string, email: string) => request<void>("POST", "/session/code", { id, email }),
-  signIn: (id: string, code: string) => request<User>("POST", "/session", { id, code }),
+  requestCode: (codeId: string, email: string) => request<void>("POST", "/session/code", { id: codeId, email }),
+  signIn: (codeId: string, code: string) => request<User>("POST", "/session", { id: codeId, code }),
   signOut: () => request<void>("DELETE", "/session"),
   listTitles: () => request<{ titles: ListedTitle[] }>("GET", "/titles").then((r) => r.titles),
   getTitle: (titleId: string) => request<TitleWithVenues>("GET", `/titles/${id(titleId)}`),

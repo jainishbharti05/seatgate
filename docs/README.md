@@ -8,6 +8,7 @@ Read in this order:
 2. [adr/](adr/README.md): 20 decisions, each saying whether it differs from the first brief for the project
 3. [WORK_PLAN.md](WORK_PLAN.md): day by day, with acceptance checks
 4. [RISKS.md](RISKS.md): risks and open questions
+   and [PRODUCTION.md](PRODUCTION.md): what is missing for real customers
 
 Reference:
 

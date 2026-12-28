@@ -9,6 +9,20 @@ import (
 	"context"
 )
 
+const deleteOldWebhookEvents = `-- name: DeleteOldWebhookEvents :execrows
+DELETE FROM webhook_events WHERE processed_at < now() - interval '30 days'
+`
+
+// Stripe sends an event again for at most three days. After that the row only
+// helps to find out what happened. Events that were never processed stay.
+func (q *Queries) DeleteOldWebhookEvents(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldWebhookEvents)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertWebhookEvent = `-- name: InsertWebhookEvent :execrows
 INSERT INTO webhook_events (event_id, type, payload)
 VALUES ($1, $2, $3)

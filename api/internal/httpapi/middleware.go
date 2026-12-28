@@ -30,6 +30,15 @@ func requestID(ctx context.Context) string {
 	return id
 }
 
+// noStore keeps answers out of every cache, because most are about one person
+// or change every second. A handler whose answer may be kept says so itself.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // recoverPanics keeps one broken request from stopping the process.
 func (s *server) recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
