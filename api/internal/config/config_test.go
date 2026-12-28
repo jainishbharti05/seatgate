@@ -18,6 +18,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
 		DatabaseURL: "postgres://x", HTTPAddr: ":8080", LogLevel: slog.LevelInfo, SecureCookies: true,
+		IPLimitPerMinute: 1200, SignInLimitPerMinute: 60,
 	}, cfg)
 }
 
@@ -27,6 +28,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"SESSION_KEY": "12345678901234567890123456789012", "INSECURE_COOKIES": "true",
 		"REDIS_URL": "redis://x", "TOKEN_KEY": "abcdefghijklmnopqrstuvwxyz123456",
 		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
+		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -34,18 +36,22 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		RedisURL:   "redis://x",
 		SessionKey: []byte("12345678901234567890123456789012"), TokenKey: []byte("abcdefghijklmnopqrstuvwxyz123456"),
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
+		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
 	}, cfg)
 }
 
 func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := config.Load(env(map[string]string{
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
+		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
 	require.ErrorContains(t, err, "TOKEN_KEY")
 	require.ErrorContains(t, err, "INSECURE_COOKIES")
 	require.ErrorContains(t, err, "LOG_LEVEL")
+	require.ErrorContains(t, err, "IP_LIMIT_PER_MINUTE")
+	require.ErrorContains(t, err, "SIGN_IN_LIMIT_PER_MINUTE")
 }
 
 func TestLiveStripeKeysAreRefusedAndNotRepeated(t *testing.T) {

@@ -61,6 +61,7 @@ paths:
           description: Current user
           content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
     delete:
       tags: [session]
       operationId: deleteSession
@@ -69,6 +70,7 @@ paths:
         "204": {description: Signed out}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/CrossOrigin"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/events:
     get:
       tags: [events]
@@ -98,6 +100,7 @@ paths:
           description: The event
           content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/events/{event_id}/seats:
     parameters: [{$ref: "#/components/parameters/EventId"}]
     get:
@@ -110,6 +113,7 @@ paths:
           description: All sections and seats
           content: {application/json: {schema: {$ref: "#/components/schemas/SeatMap"}}}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/events/{event_id}/seats/stream:
     parameters: [{$ref: "#/components/parameters/EventId"}]
     get:
@@ -181,6 +185,7 @@ paths:
       responses:
         "204": {description: "Left, or was not waiting"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
         "503": {$ref: "#/components/responses/Unavailable"}
   /api/events/{event_id}/holds:
     parameters: [{$ref: "#/components/parameters/EventId"}]
@@ -248,6 +253,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Hold"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
     delete:
       tags: [booking]
       operationId: releaseHold
@@ -261,6 +267,7 @@ paths:
         "409":
           description: "`already_booked`"
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/holds/{hold_id}/checkout:
     parameters: [{$ref: "#/components/parameters/HoldId"}]
     post:
@@ -310,6 +317,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/admin/session:
     post:
       tags: [admin]
@@ -348,6 +356,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/admin/events/{event_id}:
     parameters: [{$ref: "#/components/parameters/EventId"}]
     patch:
@@ -372,6 +381,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/admin/events/{event_id}/stats:
     parameters: [{$ref: "#/components/parameters/EventId"}]
     get:
@@ -385,6 +395,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Stats"}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /webhooks/stripe:
     post:
       tags: [system]
@@ -455,7 +466,7 @@ components:
       description: "`not_found`. Also returned for things that belong to someone else."
       content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
     TooMany:
-      description: "`rate_limited` for this user, or `over_capacity` for everyone"
+      description: "`rate_limited` if this account or address asks too often, or `over_capacity` if too many people are booking. Nothing was done, so the same request can be sent again after `Retry-After` seconds."
       headers: {Retry-After: {$ref: "#/components/headers/RetryAfter"}}
       content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
     Unavailable:

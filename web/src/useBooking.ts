@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { enter, forgetAdmission } from "./admission";
-import { api, ApiError, isUnanswered, serverNow, type Checkout, type Event, type Hold, type Seat, type SeatMap, type SeatStates, type User } from "./api";
+import { api, ApiError, isTooMany, isUnanswered, serverNow, type Checkout, type Event, type Hold, type Seat, type SeatMap, type SeatStates, type User } from "./api";
 import { forgetErrand, readErrand, saveErrand, waitingPath } from "./errand";
 import { count } from "./format";
 import { watchSeats } from "./liveSeats";
@@ -178,7 +178,7 @@ export function useBooking(eventId: string) {
       setCheckout(started);
     } catch (error) {
       if (isUnanswered(error)) {
-        setNotice("The payment could not be started. Your seats are still held, so please try again.");
+        setNotice(`${isTooMany(error) ? error.message : "The payment could not be started, so please try again."} Your seats are still held.`);
       } else if ((error as ApiError).code === "already_booked") {
         await loadHold(current.id).catch(() => {});
       } else {
@@ -252,7 +252,7 @@ export function useBooking(eventId: string) {
       setSelected(new Set());
     } catch (error) {
       if (isUnanswered(error)) {
-        setNotice("The server didn't answer. Try again, you won't hold the seats twice.");
+        setNotice(isTooMany(error) ? error.message : "The server didn't answer. Try again, you won't hold the seats twice.");
         return;
       }
       attempt.current = undefined;

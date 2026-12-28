@@ -15,6 +15,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
@@ -67,6 +68,18 @@ type Seats interface {
 	Watch(ctx context.Context, eventID uuid.UUID) (*seatmap.Viewer, error)
 }
 
+type RateLimiter interface {
+	// Take returns 0 if the request may go on, or else how long to wait.
+	Take(ctx context.Context, key string, limit ratelimit.Limit) time.Duration
+}
+
+// Limits says how often people may ask.
+type Limits struct {
+	IP     ratelimit.Limit // for everything together from one address
+	SignIn ratelimit.Limit // also from one address, because an account costs nothing
+	User   ratelimit.Limit // for everything that one account does
+}
+
 // Deps is everything the handlers use.
 type Deps struct {
 	Logger   *slog.Logger
@@ -79,6 +92,9 @@ type Deps struct {
 	Queue    Queue
 	// Admissions decides who may hold seats. It works while Redis is down.
 	Admissions Admissions
+	// RateLimiter can be nil in tests, and then nobody is limited.
+	RateLimiter RateLimiter
+	Limits      Limits
 	// PingPostgres and PingRedis return nil if they get an answer.
 	PingPostgres, PingRedis func(context.Context) error
 	// SecureCookies makes browsers send cookies only over HTTPS.
@@ -107,29 +123,35 @@ func New(deps Deps) http.Handler {
 	r.Get("/readyz", s.readyz)
 	r.Route("/api", func(r chi.Router) {
 		r.Use(withTimeout(requestTimeout))
-		r.Use(s.refuseOtherSites, limitBody)
+		r.Use(s.refuseOtherSites, findClientIP, s.limitIP, limitBody)
 
 		r.Get("/events", s.listEvents)
 		r.Get("/events/{event_id}", s.getEvent)
 		r.Get("/events/{event_id}/seats", s.getSeats)
-		r.Post("/session", s.createSession)
+		r.With(s.limitSignIn).Post("/session", s.createSession)
 
 		r.Group(func(r chi.Router) {
-			r.Use(s.requireUser)
+			r.Use(s.requireUser, s.limitUser)
 			r.Get("/session", s.getSession)
 			r.Delete("/session", s.deleteSession)
 			r.Post("/events/{event_id}/queue", s.joinQueue)
 			r.Get("/events/{event_id}/queue", s.pollQueue)
 			r.Delete("/events/{event_id}/queue", s.leaveQueue)
-			r.Post("/events/{event_id}/holds", s.createHold)
-			r.Get("/holds/{hold_id}", s.getHold)
-			r.Delete("/holds/{hold_id}", s.releaseHold)
-			r.Post("/holds/{hold_id}/checkout", s.startCheckout)
+			r.Group(func(r chi.Router) {
+				r.Use(s.limitInProgress)
+				r.Post("/events/{event_id}/holds", s.createHold)
+				r.Get("/holds/{hold_id}", s.getHold)
+				r.Delete("/holds/{hold_id}", s.releaseHold)
+			})
+			// Counted on its own, because it waits for Stripe. When Stripe is
+			// slow, people can still hold seats.
+			r.With(s.limitInProgress).Post("/holds/{hold_id}/checkout", s.startCheckout)
 		})
 	})
 	// Outside the group above, because it has no time limit.
-	r.With(s.refuseOtherSites, limitBody).Get("/api/events/{event_id}/seats/stream", s.streamSeats)
-	// Stripe has no session. It proves itself with a signature on the body.
+	r.With(s.refuseOtherSites, findClientIP, s.limitIP, limitBody).Get("/api/events/{event_id}/seats/stream", s.streamSeats)
+	// Stripe has no session and no rate limit. It proves itself with a signature
+	// on the body.
 	r.With(withTimeout(requestTimeout), limitBody).Post("/webhooks/stripe", s.stripeWebhook)
 	return r
 }

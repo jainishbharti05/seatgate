@@ -27,6 +27,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
@@ -38,6 +39,9 @@ const (
 	bookingPoolSize = 20
 	readPoolSize    = 4 // more made holds slower, see docs/LOAD_TESTS.md
 	workerPoolSize  = 8
+
+	// userLimitPerMinute is twice what the page asks while it waits for a payment.
+	userLimitPerMinute = 120
 
 	shutdownTimeout = 10 * time.Second
 	sweepInterval   = time.Second
@@ -184,12 +188,24 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Auth:     auth.NewService(readPool, cfg.SessionKey),
 		// With the booking pool, because joining must not wait behind the seat
 		// map. It reads each event once every few seconds.
-		Queue:         waitroom.NewRoom(rdb, bookingPool, tokens, logger),
-		Admissions:    tokens,
+		Queue:       waitroom.NewRoom(rdb, bookingPool, tokens, logger),
+		Admissions:  tokens,
+		RateLimiter: ratelimit.New(rdb, logger),
+		Limits: httpapi.Limits{
+			IP:     perMinute(cfg.IPLimitPerMinute),
+			SignIn: perMinute(cfg.SignInLimitPerMinute),
+			User:   perMinute(userLimitPerMinute),
+		},
 		PingPostgres:  bookingPool.Ping,
 		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		SecureCookies: cfg.SecureCookies,
 	}))
+}
+
+// perMinute lets half a minute's worth of requests through at once, because
+// opening a page sends several.
+func perMinute(n int) ratelimit.Limit {
+	return ratelimit.Limit{PerMinute: n, Burst: max(1, n/2)}
 }
 
 // required returns an error that names a missing setting.

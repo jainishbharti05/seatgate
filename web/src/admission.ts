@@ -84,6 +84,7 @@ export async function waitForAdmission(eventId: string, onWait: (place: Place) =
       signal.throwIfAborted();
       if (isUnanswered(error)) {
         place = { ...place, reconnecting: true };
+        pause = Math.max(pause, (error instanceof ApiError && error.retryAfterMs) || 0);
       } else if (ticket !== null && (error as ApiError).code === "not_queued") {
         forgetTicket(eventId); // away for too long, so join again
         continue;
