@@ -39,7 +39,7 @@ Every request now asks Redis whether its address may go on, and once more for th
 
 That is slower than the day 8 numbers above, by about a millisecond in the middle and up to 11 ms in the p95 of a hold, and still far below the goals. It is one run each, so part of the difference can be chance.
 
-All shoppers share the address of k6, so the limits per address are raised to a million for these runs. The limit per account stays, and no shopper reached it. `make load-limits` tests the normal limits. It checks answers and publishes no latencies.
+All shoppers share the address of k6, so the limits per address are raised to a million for these runs. The limit per account stays, and in `sale` no shopper reached it. That was not counted in `spike`. `make load-limits` tests the normal limits. It checks answers and publishes no latencies.
 
 ## Day 6, `spike`: everyone at once, no waiting room
 
