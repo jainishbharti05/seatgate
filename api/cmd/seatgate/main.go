@@ -29,6 +29,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/config"
 	"github.com/jainishbharti05/seatgate/api/internal/email"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/gate"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/monitor"
@@ -297,6 +298,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Webhooks:    payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:        auth.NewService(readPool, cfg.SessionKey),
 		Admin:       auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),
+		Gate:        gate.NewService(readPool, ticket.NewCodes(cfg.TicketKey)),
 		Queue:       room,
 		Admissions:  tokens,
 		RateLimiter: ratelimit.New(rdb, logger),

@@ -73,11 +73,12 @@ flowchart LR
 2. **Pay.** The card is authorized, then the seats are booked, and only then is the money taken. If the hold ended in the meantime, the authorization is canceled and nobody needs a refund. Repeated requests and webhooks change nothing. If a webhook never comes, the worker asks Stripe.
 3. **Wait.** Above a set rate, people wait in line. Everyone who comes before the sale opens gets a random place, so a fast script gains nothing. After that it is first come, first served. Being let in means getting a signed token that is valid for 10 minutes.
 4. **Show the ticket.** Each paid seat gets its own QR code, on the page "Your orders" and by email. The code holds a random number and a signature, and nothing about the person. The tickets are stored in the same transaction that confirms the booking.
-5. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
+5. **Get in.** A page scans the code with the camera. The first scan marks the ticket as used in one conditional `UPDATE`, so if two gates scan it at the same moment, one person gets in.
+6. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
 
 Redis only keeps the line and counts requests. If it is gone, nobody new gets in, but people who are in can still buy.
 
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 17 [decision records](docs/adr/README.md) say what else was considered.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 18 [decision records](docs/adr/README.md) say what else was considered.
 
 ## Run it
 
@@ -91,7 +92,7 @@ make up seed
 
 `make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email address, even an invented one. No real email is sent: the 6-digit code for signing in arrives in the [local mailbox](http://localhost:8025). Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Your tickets are then under "Your orders", and in the mailbox. Open the page in a second browser too and watch the seat go dark.
 
-- **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. The password is public because everything here is reachable only from your own machine.
+- **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. "Scan tickets at the entrance" on an event's page opens the gate: hold a ticket on your phone in front of the computer's camera, or type its code. Browsers allow the camera only on localhost and HTTPS. The password is public because everything here is reachable only from your own machine.
 - **Dashboard, alerts and traces:** `make up OBSERVE=1` adds [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090/alerts) and [Jaeger](http://localhost:16686).
 - **Stop:** `make down` keeps the data. `make` lists all commands.
 
@@ -129,8 +130,9 @@ These need Docker, and anything else the last column names.
 | `make test-holds` | One seat never has two owners. The same test must catch a version that is broken on purpose. | Go |
 | `make test-payments` | Webhooks sent twice, out of order or never still give one booking and one charge | Go |
 | `make test-crash` | The same when the api and the worker are killed at every step of a payment | Go |
+| `make test-gate` | 50 scans of one ticket at the same moment let in one person. The same test must catch a version that is broken on purpose. | Go |
 | `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
-| `make test-browser` | People buy, wait and lose seats in real browsers | Node, and `make up` first |
+| `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | Node, and `make up` first |
 | `make up OBSERVE=1 check-alert` | An alert fires when the worker stops while people wait | 2 to 5 minutes |
 | `make test-stripe` | `fakepay` gives the same answers as the Stripe sandbox | Go and the keys in `.env` |
 | `make test-terraform` | The AWS setup is valid. It needs no AWS account. | 1 minute |
@@ -142,7 +144,7 @@ The load tests use a database of their own, and `make up` brings yours back. The
 - **Emails stay on your machine.** The codes for signing in and the tickets go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service with a password and a domain, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
 - **It doesn't stop a determined bot.** One account has one place in line, but every email address makes an account, so 100 addresses get 100 places. The limits per address only slow that down.
 - **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
-- **Nothing scans the tickets yet.** They have QR codes, but there is no page for the entrance.
+- **The gate needs the network, and the admin's password.** Someone who scans can also create events, because there is only one admin account. Without a connection nobody can be checked, see [ADR 0018](docs/adr/0018-one-scan-per-ticket.md).
 - **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
 - **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.
 

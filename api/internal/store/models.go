@@ -134,6 +134,7 @@ type Ticket struct {
 	SeatID    int64
 	UsedAt    *time.Time
 	CreatedAt time.Time
+	ScanID    *uuid.UUID
 }
 
 type Title struct {

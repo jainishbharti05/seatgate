@@ -14,7 +14,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
+.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -68,6 +68,9 @@ test-holds: ## Day 2 check: one seat never has two owners (needs Docker)
 
 test-payments: ## Day 4 check: any webhook trouble gives one booking and one capture (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/payment ./internal/fakepay
+
+test-gate: ## One ticket lets in one person, however many gates scan it (needs Docker)
+	cd api && go test -race -count=1 -v ./internal/gate
 
 test-waitroom: ## Day 7 check: the admission rate and the queue order hold (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/waitroom

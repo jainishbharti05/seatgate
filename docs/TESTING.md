@@ -5,6 +5,7 @@
 | Claim | Proof |
 | --- | --- |
 | No seat is sold twice | Go concurrency tests on real Postgres, k6 totals compared with the database, the failure demo |
+| One ticket lets in one person | 50 scans at the same moment on real Postgres |
 | Holds end on time | A test that measures when a seat can be taken again. The limit is 1 second after `expires_at`. |
 | Retrying is safe | The same request sent 50 times in parallel, and crashes injected at each step of a payment |
 | Order survives a Redis restart | A test that wipes Redis in the middle of a queue |
@@ -51,6 +52,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 **Sign-in codes:** Go tests refuse a wrong, old or used code, and the right one after five wrong attempts. 20 guesses at the same moment count as five attempts, 20 people with the right code sign in once, and 20 requests for one address send five emails. **Emails** go to a real mail server in a container. Four workers send each one once, and one that a worker was sending when it was killed still arrives. The browser tests read the codes from the mailbox at localhost:8025. They also reload the page between asking and typing, and lose the answer to asking.
 
 **Tickets:** the code on a ticket is read back from the QR code by another library. Every changed character makes a code invalid, and so does another key. A booking gets its tickets and one email when the money is taken, and none if the capture is refused. The crash tests also count tickets and emails, and one test upgrades a database with old bookings.
+
+**The gate** (`make test-gate`)**:** 50 scans of one ticket at the same moment let in one person, 20 times in a row, and the other 49 hear that it was used. The same race against a version that looks first and marks later must let in more than one. The same scan sent twice gets the same answer. A ticket for another event stays unused, and a ticket that wasn't paid is not valid. In the browser, Chromium plays a film of a real ticket instead of a camera: the ticket is let in, stays in view without a second scan, goes away, comes back and is refused. Other tests type codes, lose the answer to a scan and block the camera. A real camera is tried by hand.
 
 **HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 

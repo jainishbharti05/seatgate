@@ -16,6 +16,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
+	"github.com/jainishbharti05/seatgate/api/internal/gate"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
@@ -79,6 +80,10 @@ type Admin interface {
 	VerifySession(session string) error
 }
 
+type Gate interface {
+	Scan(ctx context.Context, eventID, scanID uuid.UUID, code string) (gate.Answer, error)
+}
+
 type Queue interface {
 	Join(ctx context.Context, eventID, userID uuid.UUID) (waitroom.Status, error)
 	Poll(ctx context.Context, eventID, userID uuid.UUID, ticket string) (waitroom.Status, error)
@@ -120,6 +125,7 @@ type Deps struct {
 	Webhooks Webhooks
 	Auth     Auth
 	Admin    Admin
+	Gate     Gate
 	Queue    Queue
 	// Admissions decides who may hold seats. It works while Redis is down.
 	Admissions Admissions
@@ -195,6 +201,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/admin/events", s.createEvent)
 			r.Patch("/admin/events/{event_id}", s.updateEvent)
 			r.Get("/admin/events/{event_id}/stats", s.getStats)
+			r.Post("/admin/events/{event_id}/scans", s.scanTicket)
 		})
 	})
 	// Outside the group above, because it has no time limit.

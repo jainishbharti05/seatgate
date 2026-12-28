@@ -635,6 +635,33 @@ CREATE TABLE tickets (
 - The signature is not in the table, because it is calculated from the id each time.
 - `bookings_user_idx` finds the orders of one person. `UserBookings` always filters by the signed-in user, so someone else's order is answered like one that doesn't exist.
 
+### Scanning at the gate
+
+Migration `00008` added `scan_id uuid` to `tickets`, the id of the scan that used the ticket. A check constraint makes sure that `used_at` and `scan_id` are either both set or both `NULL`. The gate runs these two statements for each scan, and [ADR 0018](adr/0018-one-scan-per-ticket.md) explains them.
+
+```sql
+-- name: UseTicket :exec
+-- Marks a ticket as used, if nobody has used it yet. Scans of one ticket at the
+-- same moment wait for each other on its row. Postgres then checks the condition
+-- again for each one, and used_at is no longer NULL. So one scan at most changes
+-- the row, and ScannedTicket says which.
+UPDATE tickets t SET used_at = now(), scan_id = @scan_id::uuid
+FROM bookings b
+WHERE t.id = @ticket_id AND t.used_at IS NULL
+  AND b.id = t.booking_id AND b.status = 'confirmed' AND b.event_id = @event_id;
+
+-- name: ScannedTicket :one
+SELECT t.used_at, t.scan_id, b.event_id, sec.name AS section_name, s.row_label, s.seat_number
+FROM tickets t
+JOIN bookings b ON b.id = t.booking_id
+JOIN seats s ON s.id = t.seat_id
+JOIN sections sec ON sec.id = s.section_id
+WHERE t.id = @ticket_id AND b.status = 'confirmed';
+```
+
+- The person gets in if `scan_id` in the second answer is the id of this scan. That is also true when the same scan is sent again.
+- To cancel a booking safely, delete its tickets `WHERE used_at IS NULL` and check that all of them were deleted. A scan at the same time waits for the delete and then finds no ticket. A lock alone, or a new status of the booking alone, would not stop it: Postgres checks the condition again only if the row in `tickets` itself has changed.
+
 ## Seat map
 
 A hold that has expired but has not been swept already shows as available, because a request for that seat would succeed. `GET /api/holds/{id}` is stricter. A hold in `paying` shows as `expired` only once it has really ended, because until then its payment can still win.
