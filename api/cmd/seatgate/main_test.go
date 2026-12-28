@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 func TestRunExplainsItsCommands(t *testing.T) {
 	for _, args := range [][]string{nil, {"unknown"}, {"api", "extra"}} {
 		err := run(t.Context(), args, func(string) string { return "" }, io.Discard)
-		require.ErrorContains(t, err, "usage: seatgate api|worker|migrate")
+		require.ErrorContains(t, err, "usage: seatgate api|worker|migrate|import-movies")
 	}
 }
 
@@ -53,6 +53,8 @@ func TestCommandsNameTheSettingsTheyMiss(t *testing.T) {
 	err = run(t.Context(), []string{"worker"}, getenv, io.Discard)
 	require.ErrorContains(t, err, "STRIPE_SECRET_KEY is required")
 	require.ErrorContains(t, err, "REDIS_URL is required")
+	err = run(t.Context(), []string{"import-movies"}, getenv, io.Discard)
+	require.ErrorContains(t, err, "TMDB_READ_TOKEN is required")
 }
 
 func TestWorkerExpiresHoldsAdmitsPeopleAndStopsWhenAsked(t *testing.T) {

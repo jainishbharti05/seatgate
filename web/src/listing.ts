@@ -65,7 +65,7 @@ export function busiestCity(titles: ListedTitle[]): string {
 
 export type Found = { title: ListedTitle; showtimes: ListedShowtime[] };
 
-/** The titles in this city that fit, each with only the showtimes that fit. */
+/** The titles in this city that fit, soonest first, each with only the showtimes that fit. */
 export function find(titles: ListedTitle[], city: string, filters: Filters, now: number): Found[] {
   const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
   const found: Found[] = [];
@@ -81,7 +81,8 @@ export function find(titles: ListedTitle[], city: string, filters: Filters, now:
     });
     if (showtimes.length > 0) found.push({ title, showtimes });
   }
-  return found;
+  // The api sorts by the first showtime in any city.
+  return found.sort((a, b) => Date.parse(a.showtimes[0]!.starts_at) - Date.parse(b.showtimes[0]!.starts_at));
 }
 
 /** One showtime for each day on which something plays, soonest first. */

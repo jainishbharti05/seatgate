@@ -62,7 +62,7 @@ func (q *Queries) EventSales(ctx context.Context, eventID uuid.UUID) (EventSales
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, v.name AS venue, v.city, v.time_zone
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id
@@ -70,13 +70,15 @@ WHERE e.id = $1
 `
 
 type GetEventRow struct {
-	Event    Event
-	Name     string
-	Category string
-	Artwork  string
-	Venue    string
-	City     string
-	TimeZone string
+	Event     Event
+	Name      string
+	Category  string
+	Artwork   string
+	TmdbID    *int32
+	PosterKey string
+	Venue     string
+	City      string
+	TimeZone  string
 }
 
 func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (GetEventRow, error) {
@@ -98,6 +100,8 @@ func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (GetEventRow,
 		&i.Name,
 		&i.Category,
 		&i.Artwork,
+		&i.TmdbID,
+		&i.PosterKey,
 		&i.Venue,
 		&i.City,
 		&i.TimeZone,
@@ -178,7 +182,7 @@ func (q *Queries) InsertSection(ctx context.Context, arg InsertSectionParams) er
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, v.name AS venue, v.city, v.time_zone
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id
@@ -186,13 +190,15 @@ ORDER BY e.starts_at, e.id
 `
 
 type ListEventsRow struct {
-	Event    Event
-	Name     string
-	Category string
-	Artwork  string
-	Venue    string
-	City     string
-	TimeZone string
+	Event     Event
+	Name      string
+	Category  string
+	Artwork   string
+	TmdbID    *int32
+	PosterKey string
+	Venue     string
+	City      string
+	TimeZone  string
 }
 
 func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
@@ -220,6 +226,8 @@ func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
 			&i.Name,
 			&i.Category,
 			&i.Artwork,
+			&i.TmdbID,
+			&i.PosterKey,
 			&i.Venue,
 			&i.City,
 			&i.TimeZone,

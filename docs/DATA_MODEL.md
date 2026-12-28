@@ -16,7 +16,7 @@ The SQL on this page was run against Postgres 16.16 and compiled with sqlc 1.32.
 
 A title is a film, concert or other show. An event is one showtime of it at one venue. Each event has its own seats, prices, holds and queue, so nothing below the `events` table knows about titles, and the rules above work per showtime. Two halls of one venue can show the same film at the same time, so nothing forbids two events with the same title, venue and start.
 
-Names are unique without regard to upper and lower case: titles within a category, venues within a city. Creating an event with a known name therefore adds a showtime instead of a second title.
+Names are unique without regard to upper and lower case: titles within a category, venues within a city. Creating an event with a known name therefore adds a showtime instead of a second title. Films imported from TMDB are the exception. Two of them can share a name, so their TMDB number tells them apart. [ADR 0015](adr/0015-movies-from-tmdb.md) says how they get here and when their data is deleted.
 
 The home page shows how full each showtime is, and that means counting all seats of all showtimes to come. Each api instance does it at most once every 10 seconds, when someone asks, and answers everyone else from memory. "Filling fast" starts at 50% sold and "Almost full" at 85%. Held seats don't count, because most holds end without a sale. The seat map itself never uses these numbers.
 
@@ -39,10 +39,21 @@ CREATE TABLE titles (
     description      text NOT NULL DEFAULT '',
     languages        text[] NOT NULL DEFAULT '{}',
     duration_minutes integer CHECK (duration_minutes > 0), -- NULL means not known
-    min_age          integer NOT NULL DEFAULT 0 CHECK (min_age BETWEEN 0 AND 21), -- 0 means everyone
+    min_age          integer DEFAULT 0 CHECK (min_age BETWEEN 0 AND 21), -- 0 means everyone, NULL not known
+    tmdb_id          integer, -- NULL means it isn't from TMDB
+    tmdb_fetched_at  timestamptz,
+    poster_key       text NOT NULL DEFAULT '', -- changes with the picture, empty means no poster
     created_at       timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX titles_name_key ON titles (category, lower(name));
+CREATE UNIQUE INDEX titles_name_key ON titles (category, lower(name)) WHERE tmdb_id IS NULL;
+CREATE UNIQUE INDEX titles_tmdb_id_key ON titles (tmdb_id);
+
+-- Apart from titles, so that reading the list doesn't read the pictures.
+CREATE TABLE posters (
+    title_id   uuid PRIMARY KEY REFERENCES titles (id) ON DELETE CASCADE,
+    media_type text NOT NULL,
+    image      bytea NOT NULL
+);
 
 CREATE TABLE venues (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),

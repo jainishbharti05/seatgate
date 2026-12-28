@@ -16,3 +16,4 @@
 | [0012](0012-libraries.md) | Go libraries | Agree with nearly all. goose is chosen over golang-migrate. |
 | [0013](0013-hosting-without-extra-cost.md) | Get the numbers without extra cost | Changes the hosting plan, to avoid extra cost. |
 | [0014](0014-email-only-sign-in.md) | Sign in with an email and nothing else | Fills a gap. The brief needs accounts but doesn't list them. |
+| [0015](0015-movies-from-tmdb.md) | Copy films from TMDB into Postgres | Not in the brief. Added with the second set of features. |

@@ -14,7 +14,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
+.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -42,6 +42,12 @@ seed: ## Add sample movies and shows in three cities, and a demo event with 500 
 	$(COMPOSE) exec -T postgres psql -U seatgate -d seatgate -v ON_ERROR_STOP=1 -q < api/db/seed.sql
 	@echo "What is on: http://localhost:8080"
 	@echo "Seat map: http://localhost:8080/events/$(DEMO_EVENT)"
+
+import-movies: ## Copy films that are in cinemas now from TMDB (needs `make up` and the free token in .env)
+	@export TMDB_READ_TOKEN="$(if $(wildcard .env),$(call from_env,TMDB_READ_TOKEN))"; \
+	test -n "$$TMDB_READ_TOKEN" || { echo "There is no TMDB_READ_TOKEN in .env. The README says how to get one. Until then the sample films stay."; exit 1; }; \
+	$(COMPOSE) run --rm --no-deps -T -e TMDB_READ_TOKEN -e TMDB_API_BASE worker import-movies
+	@echo "Films: http://localhost:8080/?category=movie"
 
 logs: ## Follow the logs of our own services
 	$(COMPOSE) logs --follow web api worker fakepay

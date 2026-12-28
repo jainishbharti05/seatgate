@@ -34,15 +34,61 @@ WHERE e.title_id = @title_id AND e.starts_at > now() AND p.from_cents IS NOT NUL
 ORDER BY v.city, v.name, v.id, e.starts_at, e.id;
 
 -- name: TitleByName :one
--- Returns the title with this name, and adds it first if there is none. The
--- update changes nothing. Without it, an existing row would not be returned.
-INSERT INTO titles (name, category, description, languages, duration_minutes, min_age)
-VALUES (@name, @category, @description, @languages, sqlc.narg(duration_minutes), @min_age)
-ON CONFLICT (category, lower(name)) DO UPDATE SET name = titles.name
-RETURNING id;
+-- Returns the title with this name, and adds it first if there is none. Imported
+-- films can share a name, and then one that isn't imported or else the newest
+-- counts. The update changes nothing. Without it, a row that someone else adds
+-- at the same moment would not be returned.
+WITH found AS (
+    SELECT t.id FROM titles t
+    WHERE t.category = @category AND lower(t.name) = lower(@name)
+    ORDER BY t.tmdb_id DESC NULLS FIRST
+    LIMIT 1
+), added AS (
+    INSERT INTO titles (name, category, description, languages, duration_minutes, min_age)
+    SELECT @name, @category, @description, @languages, sqlc.narg(duration_minutes), sqlc.narg(min_age)
+    WHERE NOT EXISTS (SELECT 1 FROM found)
+    ON CONFLICT (category, lower(name)) WHERE tmdb_id IS NULL DO UPDATE SET name = titles.name
+    RETURNING id
+)
+SELECT f.id FROM found f UNION ALL SELECT a.id FROM added a;
 
 -- name: VenueByName :one
 -- The same for a venue.
 INSERT INTO venues (name, city, address, time_zone) VALUES (@name, @city, @address, @time_zone)
 ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name
 RETURNING id;
+
+-- name: SaveFilm :one
+-- Adds a film from TMDB or brings it up to date. Until the transaction ends,
+-- another import of the same film waits here.
+INSERT INTO titles (tmdb_id, tmdb_fetched_at, category, name, description, languages, duration_minutes, min_age, poster_key)
+VALUES (@tmdb_id::integer, now(), 'movie', @name, @description, @languages, sqlc.narg(duration_minutes), sqlc.narg(min_age), @poster_key)
+ON CONFLICT (tmdb_id) DO UPDATE
+SET tmdb_fetched_at = excluded.tmdb_fetched_at, name = excluded.name, description = excluded.description,
+    languages = excluded.languages, duration_minutes = excluded.duration_minutes, min_age = excluded.min_age,
+    poster_key = excluded.poster_key
+RETURNING id;
+
+-- name: SavePoster :exec
+INSERT INTO posters (title_id, media_type, image) VALUES (@title_id, @media_type, @image)
+ON CONFLICT (title_id) DO UPDATE SET media_type = excluded.media_type, image = excluded.image;
+
+-- name: DeletePoster :exec
+DELETE FROM posters WHERE title_id = @title_id;
+
+-- name: GetPoster :one
+SELECT media_type, image FROM posters WHERE title_id = @title_id;
+
+-- name: ShowtimeExists :one
+SELECT EXISTS (SELECT 1 FROM events WHERE title_id = @title_id AND venue_id = @venue_id AND starts_at = @starts_at);
+
+-- name: ForgetOldFilms :execrows
+-- Ten days before the six months that TMDB allows. The name and the id stay,
+-- because bookings refer to them.
+WITH old_posters AS (
+    DELETE FROM posters p USING titles t
+    WHERE t.id = p.title_id AND t.tmdb_fetched_at < now() - interval '170 days'
+)
+UPDATE titles
+SET tmdb_fetched_at = NULL, description = '', languages = '{}', duration_minutes = NULL, min_age = NULL, poster_key = ''
+WHERE tmdb_fetched_at < now() - interval '170 days';

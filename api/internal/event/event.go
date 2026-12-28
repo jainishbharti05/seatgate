@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
+	"github.com/jainishbharti05/seatgate/api/internal/title"
 )
 
 // ErrNotFound is returned when there is no event with the given id.
@@ -24,6 +25,8 @@ type Event struct {
 	Name            string    `json:"name"` // of the title
 	Category        string    `json:"category"`
 	Artwork         string    `json:"artwork"`
+	PosterURL       string    `json:"poster_url"`
+	TMDBID          *int32    `json:"tmdb_id"`
 	Venue           string    `json:"venue"`
 	City            string    `json:"city"`
 	TimeZone        string    `json:"time_zone"` // of the venue
@@ -102,6 +105,8 @@ func fromRow(row store.GetEventRow) Event {
 		Name:            row.Name,
 		Category:        row.Category,
 		Artwork:         row.Artwork,
+		PosterURL:       title.PosterURL(e.TitleID, row.PosterKey),
+		TMDBID:          row.TmdbID,
 		Venue:           row.Venue,
 		City:            row.City,
 		TimeZone:        row.TimeZone,

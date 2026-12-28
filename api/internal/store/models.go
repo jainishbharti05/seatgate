@@ -76,6 +76,12 @@ type Payment struct {
 	KeyVersion    int32
 }
 
+type Poster struct {
+	TitleID   uuid.UUID
+	MediaType string
+	Image     []byte
+}
+
 type Seat struct {
 	ID         int64
 	EventID    uuid.UUID
@@ -105,9 +111,12 @@ type Title struct {
 	Description     string
 	Languages       []string
 	DurationMinutes *int32
-	MinAge          int32
+	MinAge          *int32
 	CreatedAt       time.Time
 	Artwork         string
+	TmdbID          *int32
+	TmdbFetchedAt   *time.Time
+	PosterKey       string
 }
 
 type User struct {

@@ -57,11 +57,13 @@ type Title struct {
 	ID              uuid.UUID `json:"id"`
 	Name            string    `json:"name"`
 	Category        string    `json:"category"`
-	Artwork         string    `json:"artwork"` // empty means the drawing of the category
+	Artwork         string    `json:"artwork"`    // empty means the drawing of the category
+	PosterURL       string    `json:"poster_url"` // empty means there is only the drawing
+	TMDBID          *int32    `json:"tmdb_id"`    // nil means it isn't from TMDB
 	Description     string    `json:"description"`
 	Languages       []string  `json:"languages"`
 	DurationMinutes *int32    `json:"duration_minutes"` // nil means not known
-	MinAge          int32     `json:"min_age"`          // 0 means everyone
+	MinAge          *int32    `json:"min_age"`          // 0 means everyone, nil not known
 }
 
 // Showtime is an event, seen from its title.
@@ -224,9 +226,38 @@ func fromRow(row store.Title) Title {
 		Name:            row.Name,
 		Category:        row.Category,
 		Artwork:         row.Artwork,
+		PosterURL:       PosterURL(row.ID, row.PosterKey),
+		TMDBID:          row.TmdbID,
 		Description:     row.Description,
 		Languages:       row.Languages,
 		DurationMinutes: row.DurationMinutes,
 		MinAge:          row.MinAge,
 	}
+}
+
+// PosterURL has the key in it, so a new picture gets a new address and browsers
+// can keep the old one. Without a key there is no poster.
+func PosterURL(id uuid.UUID, key string) string {
+	if key == "" {
+		return ""
+	}
+	return "/api/titles/" + id.String() + "/poster?v=" + key
+}
+
+// Poster is a picture as TMDB delivered it.
+type Poster struct {
+	MediaType string
+	Image     []byte
+}
+
+// Poster returns the poster of a title, or ErrNotFound if it has none.
+func (s *Service) Poster(ctx context.Context, id uuid.UUID) (Poster, error) {
+	row, err := s.queries.GetPoster(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Poster{}, ErrNotFound
+	}
+	if err != nil {
+		return Poster{}, fmt.Errorf("read poster: %w", err)
+	}
+	return Poster{MediaType: row.MediaType, Image: row.Image}, nil
 }

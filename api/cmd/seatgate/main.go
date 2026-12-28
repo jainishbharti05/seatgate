@@ -1,6 +1,6 @@
 // Command seatgate is the whole backend. The first argument picks what this
-// process does: "api" serves HTTP, "worker" runs background jobs, and "migrate"
-// updates the database schema.
+// process does: "api" serves HTTP, "worker" runs background jobs, "migrate" updates the
+// database schema, and "import-movies" copies films from TMDB.
 package main
 
 import (
@@ -31,6 +31,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/monitor"
+	"github.com/jainishbharti05/seatgate/api/internal/movies"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
@@ -73,8 +74,8 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	if len(args) != 1 || !slices.Contains([]string{"api", "worker", "migrate"}, args[0]) {
-		return errors.New("usage: seatgate api|worker|migrate")
+	if len(args) != 1 || !slices.Contains([]string{"api", "worker", "migrate", "import-movies"}, args[0]) {
+		return errors.New("usage: seatgate api|worker|migrate|import-movies")
 	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
@@ -85,11 +86,28 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	switch args[0] {
 	case "migrate":
 		return store.Migrate(ctx, cfg.DatabaseURL, logger)
+	case "import-movies":
+		return importMovies(ctx, cfg, logger)
 	case "worker":
 		return runWorker(ctx, cfg, logger)
 	default:
 		return runAPI(ctx, cfg, logger)
 	}
+}
+
+func importMovies(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if err := required("TMDB_READ_TOKEN", cfg.TMDBReadToken != ""); err != nil {
+		return err
+	}
+	pool, err := newPool(ctx, cfg, "import", 1)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	result, err := movies.Import(ctx, pool, movies.NewTMDB(cfg.TMDBAPIBase, cfg.TMDBReadToken))
+	// Also after an error, because each film is saved as soon as it is complete.
+	logger.Info("imported movies", "films", result.Films, "new_showtimes", result.NewShowtimes)
+	return err
 }
 
 // runWorker runs the background jobs until ctx is cancelled. Several workers
@@ -141,6 +159,15 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 			deleted, err := idempotency.DeleteOld(ctx, pool)
 			if deleted > 0 {
 				logger.Info("deleted old idempotency keys", "count", deleted)
+			}
+			return err
+		})
+	})
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "forget old films", cleanupInterval, func(ctx context.Context) error {
+			forgotten, err := movies.ForgetOld(ctx, pool)
+			if forgotten > 0 {
+				logger.Info("deleted what TMDB allows for six months only", "films", forgotten)
 			}
 			return err
 		})

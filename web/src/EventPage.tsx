@@ -5,6 +5,7 @@ import { Bar } from "./Bar";
 import { count, countdown, dayAndTime, money } from "./format";
 import { isOnSale } from "./listing";
 import { SeatMap } from "./SeatMap";
+import { TmdbCredit } from "./TmdbCredit";
 import { useBooking } from "./useBooking";
 
 // Stripe's code is loaded only when someone pays. Without a key, as after
@@ -40,6 +41,7 @@ export function EventPage({ eventId }: { eventId: string }) {
         <main className={`page paper-${event.category}`}>
           <BookedTicket event={event} hold={paid} sections={seatMap.sections} onBuyMore={booking.buyMore} />
           <p className="notice" role="status">{notice}</p>
+          {event.tmdb_id !== null && <TmdbCredit filmId={event.tmdb_id} />}
         </main>
       )}
       {event && seatMap && !paid && (
@@ -83,6 +85,7 @@ export function EventPage({ eventId }: { eventId: string }) {
           </aside>
         </main>
       )}
+      {event && seatMap && !paid && event.tmdb_id !== null && <div className="page"><TmdbCredit filmId={event.tmdb_id} /></div>}
     </>
   );
 }

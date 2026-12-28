@@ -19,7 +19,7 @@ func NewTitleAndVenue(t *testing.T, pool *pgxpool.Pool) (titleID, venueID uuid.U
 	t.Helper()
 	titleID = QueryOne[uuid.UUID](t, pool, `
 		INSERT INTO titles (name, category) VALUES ('Test', 'concert')
-		ON CONFLICT (category, lower(name)) DO UPDATE SET name = titles.name RETURNING id`)
+		ON CONFLICT (category, lower(name)) WHERE tmdb_id IS NULL DO UPDATE SET name = titles.name RETURNING id`)
 	venueID = QueryOne[uuid.UUID](t, pool, `
 		INSERT INTO venues (name, city) VALUES ('Hall', 'Mumbai')
 		ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name RETURNING id`)
