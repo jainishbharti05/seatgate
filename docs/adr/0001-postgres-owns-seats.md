@@ -12,7 +12,7 @@ The brief has two separate constraints: a partial unique index on active holds a
 
 ## Decision
 
-Each seat has at most one live row in `seat_claims`, enforced by one partial unique index. The same row covers the seat while it is held, being paid for and booked. `booking_seats` keeps the brief's second constraint as an independent safety net. Redis is never asked who owns a seat.
+Each seat has at most one live row in `seat_claims`, enforced by one partial unique index. The same row covers the seat while it is held, being paid for and booked. `booking_seats` keeps the brief's second constraint as an independent safety net. Since [ADR 0020](0020-cancel-frees-the-seats-first.md) it covers only bookings that are not canceled. Redis is never asked who owns a seat.
 
 ## Alternatives
 

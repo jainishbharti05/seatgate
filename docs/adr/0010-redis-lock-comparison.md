@@ -17,7 +17,7 @@ Three runs: Postgres holds, Redis locks with the final constraint, and Redis loc
 `api/internal/lockbench` has them. They are the design that people usually mean by "lock the seat in Redis":
 
 - Holding seats is one script that does `SET NX PX` for all of them or none. A refused request never reaches Postgres.
-- A lock ends by itself. Nothing in Postgres decides who has a seat, so the unique index on live claims is gone. Run C also loses the primary key of `booking_seats`.
+- A lock ends by itself. Nothing in Postgres decides who has a seat, so the unique index on live claims is gone. Run C also loses the unique index on `booking_seats`.
 - Checkout extends the locks, and refuses if they are gone. The live seat map reads the locks.
 - Everything else is the real code: idempotency keys, payments, the worker, the waiting room.
 

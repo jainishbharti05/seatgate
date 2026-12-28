@@ -7,7 +7,7 @@ The SQL on this page was run against Postgres 16.16 and compiled with sqlc 1.32.
 ## Rules the schema enforces
 
 1. A seat has at most one live claim, whatever stage that claim is at (held, paying or booked). One partial unique index covers all of them.
-2. A seat is in at most one booking. This is a second, independent constraint.
+2. A seat is in at most one valid booking at a time. Canceled bookings stay as history. This is a second, independent constraint.
 3. A user has at most one open hold per event.
 4. A hold has at most one payment and at most one booking.
 5. Money is a `bigint` number of cents. There are no floats.
@@ -156,18 +156,22 @@ CREATE TABLE bookings (
     event_id    uuid NOT NULL REFERENCES events (id),
     user_id     uuid NOT NULL REFERENCES users (id),
     status      text NOT NULL DEFAULT 'pending_capture'
-                CHECK (status IN ('pending_capture', 'confirmed', 'capture_failed')),
+                CHECK (status IN ('pending_capture', 'confirmed', 'capture_failed', 'canceled')),
     total_cents bigint NOT NULL CHECK (total_cents > 0),
-    created_at  timestamptz NOT NULL DEFAULT now()
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    canceled_at timestamptz,
+    CHECK ((status = 'canceled') = (canceled_at IS NOT NULL))
 );
 CREATE INDEX bookings_event_idx ON bookings (event_id);
 
--- Rule 2. The primary key on seat_id is the constraint.
+-- Rule 2. The unique index is the constraint.
 CREATE TABLE booking_seats (
-    seat_id    bigint PRIMARY KEY REFERENCES seats (id),
-    booking_id uuid NOT NULL REFERENCES bookings (id)
+    seat_id    bigint NOT NULL REFERENCES seats (id),
+    booking_id uuid NOT NULL REFERENCES bookings (id),
+    live       boolean NOT NULL DEFAULT true, -- false once the booking is canceled
+    PRIMARY KEY (booking_id, seat_id)
 );
-CREATE INDEX booking_seats_booking_idx ON booking_seats (booking_id);
+CREATE UNIQUE INDEX booking_seats_one_live_per_seat ON booking_seats (seat_id) WHERE live;
 
 CREATE TABLE idempotency_keys (
     user_id         uuid NOT NULL REFERENCES users (id),
@@ -521,7 +525,7 @@ WHERE id = @id AND status = 'cancel_pending';
 | `requires_payment` | Ask Stripe for the current state. If authorized, confirm the booking. This is what covers a dead webhook endpoint. |
 | `capture_pending` | Capture. On success, `MarkCaptured`. |
 | `cancel_pending` | Cancel the PaymentIntent. On success, `MarkCanceled`. |
-| `refund_pending` | Refund. Reached when a cancel finds that the money was already taken, for example by hand in the dashboard. The hourly audit uses it too. |
+| `refund_pending` | Refund. Reached when someone [cancels a booking](#canceling-a-booking), or when canceling an authorization finds that the money was already taken, for example by hand in the dashboard. The hourly audit uses it too. |
 
 **An error never decides anything.** A call that fails may still have worked. So after any error from a capture or cancel, the worker reads the PaymentIntent, and only its status decides what happens.
 
@@ -671,7 +675,61 @@ WHERE t.id = @ticket_id AND b.status = 'confirmed';
 ```
 
 - The person gets in if `scan_id` in the second answer is the id of this scan. That is also true when the same scan is sent again.
-- To cancel a booking safely, delete its tickets `WHERE used_at IS NULL` and check that all of them were deleted. A scan at the same time waits for the delete and then finds no ticket. A lock alone, or a new status of the booking alone, would not stop it: Postgres checks the condition again only if the row in `tickets` itself has changed.
+- [Canceling a booking](#canceling-a-booking) deletes its tickets `WHERE used_at IS NULL` and checks that all of them were deleted. A scan at the same time waits for the delete and then finds no ticket. A lock alone, or a new status of the booking alone, would not stop it: Postgres checks the condition again only if the row in `tickets` itself has changed.
+
+## Canceling a booking
+
+Migration `00010` made this possible, and [ADR 0020](adr/0020-cancel-frees-the-seats-first.md) says why it works this way. These four statements run in one transaction. No Stripe call is part of it.
+
+```sql
+-- name: LockHoldOfBooking :one
+SELECT h.id FROM bookings b JOIN holds h ON h.id = b.hold_id
+WHERE b.id = @booking_id AND b.user_id = @user_id
+FOR UPDATE OF h;
+
+-- name: BookingToCancel :one
+-- A statement of its own, because the one above may have waited. It would still
+-- show the booking as it was before the wait.
+SELECT b.status,
+       (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id) AS seats,
+       (now() + make_interval(secs => @notice_seconds) <= e.starts_at)::boolean AS in_time
+FROM bookings b JOIN events e ON e.id = b.event_id
+WHERE b.id = @booking_id;
+
+-- name: DeleteUnusedTickets :execrows
+-- If a gate is scanning a ticket right now, this waits and then doesn't count it.
+-- If this comes first, the gate finds no ticket.
+DELETE FROM tickets WHERE booking_id = @booking_id AND used_at IS NULL;
+
+-- name: CancelBooking :one
+-- Sample bookings have no payment, and then there is nothing to refund.
+WITH canceled AS (
+    UPDATE bookings b SET status = 'canceled', canceled_at = now()
+    WHERE b.id = @booking_id AND b.status = 'confirmed'
+    RETURNING b.id, b.hold_id
+), unsold AS (
+    UPDATE booking_seats bs SET live = false
+    FROM canceled c WHERE bs.booking_id = c.id
+), freed AS (
+    UPDATE seat_claims sc SET live = false
+    FROM canceled c WHERE sc.hold_id = c.hold_id
+), released AS (
+    UPDATE holds h SET status = 'released', closed_at = now()
+    FROM canceled c WHERE h.id = c.hold_id AND h.status = 'booked'
+    RETURNING h.id
+), refund AS (
+    UPDATE payments p SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
+    FROM canceled c WHERE p.hold_id = c.hold_id AND p.status = 'captured'
+)
+SELECT count(*) FROM released;
+```
+
+- **The lock on the hold decides who comes first.** A second click waits for it, then reads `canceled` and changes nothing, so there is one refund. The status is read in a second statement, because a statement that has waited for a lock [reads only the locked row again](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED), not the ones joined to it.
+- **It frees its own rows, never a seat by its id.** By the time a repeated request arrives, the seat can belong to someone else. `make test-holds` also runs a version that frees seats by id, and there two people have one seat.
+- **The tickets settle the race with the gate.** If fewer tickets are deleted than there are seats, someone is already inside. The transaction is rolled back, and the other tickets are valid again.
+- **The seats don't wait for the refund.** They are on sale again after the commit. The payment is `refund_pending`, which the worker already knew. If Stripe fails, the worker tries again, and Stripe refuses to refund a charge twice.
+- The lock order is hold, then payment, as everywhere. Someone who asks for one of the seats at that moment is refused or gets it after the commit.
+- Sample bookings have no payment. For them there is nothing to refund, and `refund` is missing in the answer.
 
 ## Seat map
 
@@ -707,10 +765,11 @@ FROM seat_claims c JOIN holds h ON h.id = c.hold_id
 WHERE c.live <> (h.status IN ('active', 'paying', 'booked'));
 
 -- name: AuditBookingMismatch :many
+-- A booking has the seats of its hold for as long as it is valid, and then none.
 SELECT b.id, b.hold_id
-FROM bookings b
-WHERE b.status IN ('pending_capture', 'confirmed')
-  AND (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)
+FROM bookings b JOIN holds h ON h.id = b.hold_id
+WHERE (b.status IN ('pending_capture', 'confirmed')) <> (h.status = 'booked')
+   OR (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id AND bs.live)
    <> (SELECT count(*) FROM seat_claims c WHERE c.hold_id = b.hold_id AND c.live);
 
 -- name: AuditCapturedWithoutBooking :many
@@ -730,7 +789,7 @@ FULL JOIN tickets t ON t.booking_id = bs.booking_id AND t.seat_id = bs.seat_id
 WHERE bs.seat_id IS NULL OR t.id IS NULL;
 ```
 
-The first query can never return a row while the primary key on `booking_seats` exists, so on its own it proves little. The load test also counts successful bookings from the client side, per seat, and compares the two. See [TESTING.md](TESTING.md).
+The first query can never return a row while the unique index on `booking_seats` exists, so on its own it proves little. The load test also counts successful bookings from the client side, per seat, and compares the two. See [TESTING.md](TESTING.md).
 
 ## What was tested during planning
 

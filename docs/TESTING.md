@@ -7,6 +7,7 @@
 | No seat is sold twice | Go concurrency tests on real Postgres, k6 totals compared with the database, the failure demo |
 | Nobody gets more than ten seats for one show | Requests that race a payment of the same person, on real Postgres |
 | One ticket lets in one person | 50 scans at the same moment on real Postgres |
+| A canceled seat can be sold again, and the refund is paid once | Churn with people who cancel, a race with the gate, crashes during the refund, and k6 |
 | Holds end on time | A test that measures when a seat can be taken again. The limit is 1 second after `expires_at`. |
 | Retrying is safe | The same request sent 50 times in parallel, and crashes injected at each step of a payment |
 | Order survives a Redis restart | A test that wipes Redis in the middle of a queue |
@@ -20,15 +21,18 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 1. 500 users request the same seat. Exactly one gets it.
 2. Users request overlapping groups of seats. Exactly one wins per conflict, and Postgres reports no deadlock.
-3. Random churn: hold, cancel, abandon and pay for 20 seconds, then every audit query returns nothing.
+3. Random churn: hold, release, abandon and pay for 20 seconds. Most buyers cancel their booking soon after. Then every audit query returns nothing, and the fake Stripe has given back exactly the money of the canceled bookings.
 4. The same with the sweeper off.
 5. An expired hold and a new request arrive together. One owner results.
 6. The sweeper and a payment confirmation race for the same hold. Either it is booked or it is expired and the payment cancelled, never both.
 7. 50 parallel requests with one idempotency key give one hold and identical responses.
 8. Someone asks for 6 more seats in 12 tabs while 6 others of theirs are being paid, 30 times. None gets through. A version that counts first and inserts later must let some through.
 9. One person buys in 20 tabs as fast as they can, with real payments, and ends up with exactly ten seats.
+10. 60 people buy and cancel 12 seats over and over, each time with two clicks, until canceled seats were sold again 100 times. Nobody gets a seat while someone else was told it is theirs, and each refund is paid once.
 
 **Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
+
+Test 10 also runs against a version of canceling that looks at the status without a lock and frees the seats by their ids. All constraints are in place there, and still a second click can take the seat away from its next owner. That run must find a seat with two owners.
 
 **Payments** (`make test-payments`). Webhooks wait in a mailbox until the test delivers them, so each test decides which arrive, how often and in which order.
 
@@ -55,6 +59,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 **Sign-in codes:** Go tests refuse a wrong, old or used code, and the right one after five wrong attempts. 20 guesses at the same moment count as five attempts, 20 people with the right code sign in once, and 20 requests for one address send five emails. **Emails** go to a real mail server in a container. Four workers send each one once, and one that a worker was sending when it was killed still arrives. The browser tests read the codes from the mailbox at localhost:8025. They also reload the page between asking and typing, and lose the answer to asking.
 
 **Tickets:** the code on a ticket is read back from the QR code by another library. Every changed character makes a code invalid, and so does another key. A booking gets its tickets and one email when the money is taken, and none if the capture is refused. The crash tests also count tickets and emails, and one test upgrades a database with old bookings.
+
+**Canceling** (`make test-cancel`)**:** too late by a minute, one of two tickets scanned, not paid yet, someone else's booking, no payment at all, and a second time after the seats were sold again. Then 150 bookings are canceled while ten scans arrive. Either both people get in or the money goes back, never both, and a version that changes only the booking must let someone in. `make test-payments` cancels with 20 clicks and four workers, and breaks the refund before, after and without an answer. `make test-crash` kills the worker before and after a refund. One test undoes the migration with a seat that was sold twice in a row. In the browser, someone cancels, sees the refund arrive, and another browser can choose the seat.
 
 **The gate** (`make test-gate`)**:** 50 scans of one ticket at the same moment let in one person, 20 times in a row, and the other 49 hear that it was used. The same race against a version that looks first and marks later must let in more than one. The same scan sent twice gets the same answer. A ticket for another event stays unused, and a ticket that wasn't paid is not valid. In the browser, Chromium plays a film of a real ticket instead of a camera: the ticket is let in, stays in view without a second scan, goes away, comes back and is refused. Other tests type codes, lose the answer to a scan and block the camera. A real camera is tried by hand.
 
@@ -84,9 +90,10 @@ k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandb
 | --- | --- | --- |
 | `spike` | All users arrive in 10 seconds. The waiting room admits 100,000 people a minute, which is no limit here. 500 seats. | Do bookings stay correct when nothing protects them? |
 | `sale` | The same users with a lobby of 30 seconds and an admission rate of 1,500 per minute | Does the waiting room keep latency flat? |
+| `cancel` | Like `spike`, but 4 in 10 buyers cancel after 1 to 5 seconds, with two clicks. The others wait for their seats, even when everything is sold out. | Is a seat sold twice, or a refund lost or paid twice, when seats come back? |
 | `limits` | A few users going far too fast, then the same with Postgres paused and with Redis stopped | Do rate limits and 429 work, and can others still buy? |
 
-Each virtual user signs in with only an email, because `SKIP_SIGN_IN_CODE` is on for load tests. It then queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
+Each virtual user signs in with only an email, because `SKIP_SIGN_IN_CODE` is on for load tests. It then queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), releases the seats (10%) or walks away (15%).
 
 In `spike`, holds last 20 seconds and payments 60, instead of 5 and 10 minutes. Abandoned seats then come back while people still look for them, and a run takes about 2 minutes. `sale` uses the same times. Shoppers in `spike` pass through the waiting room, because a hold needs an admission token, but it lets everyone in at once. It is still the test without protection.
 
@@ -97,8 +104,9 @@ Each virtual user writes down what it was told when it leaves. `api/cmd/loadtest
 **Pass conditions**, checked by that program:
 
 - The five audit queries return zero rows.
-- For every seat, the number of virtual users who were told "confirmed" is 0 or 1. This doesn't rely on the database constraint, so it is the real evidence.
+- No two virtual users were told that they have the same seat at the same time. Someone who cancels has it from "confirmed" until just before they ask to cancel. This doesn't rely on the database constraint, so it is the real evidence.
 - The holds and seats that users were told are confirmed are the same as the bookings in Postgres, and the amounts are the same as the captures in `fakepay`.
+- In `cancel`, `fakepay` gave back the whole amount of each canceled booking and nothing for the others. At least one canceled seat was sold again, or the run proves nothing.
 - No abandoned hold is still open 1 second past its expiry.
 - Every user reported back and something was sold, so a broken script can't pass.
 - In no span of time were more people let in than the admission rate allows, and in `sale` people had to wait.
@@ -169,4 +177,4 @@ CI runs it for every pull request.
 
 ## Load tests in GitHub Actions
 
-The workflow "Load test" is started by hand: open Actions, choose "Load test" and "Run workflow", and pick `load-sale`, `load-spike`, `demo-failure` or `load-compare`. The report appears on the page of the run. The artifact has the report, what each shopper was told, k6's summary and, if the test failed, the logs of all services. The workflow also runs when a pull request changes it.
+The workflow "Load test" is started by hand: open Actions, choose "Load test" and "Run workflow", and pick `load-sale`, `load-spike`, `load-cancel`, `demo-failure` or `load-compare`. The report appears on the page of the run. The artifact has the report, what each shopper was told, k6's summary and, if the test failed, the logs of all services. The workflow also runs when a pull request changes it.
