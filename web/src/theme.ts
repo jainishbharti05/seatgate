@@ -16,6 +16,9 @@ export function currentTheme(): Theme {
   return system.matches ? "dark" : "light";
 }
 
+/** What the switch in the header does next. Its icon has no text of its own. */
+export const themeSwitchName = () => (currentTheme() === "dark" ? "Switch to light mode" : "Switch to dark mode");
+
 /** Calls back when the visitor or their computer changes the theme. */
 export function onThemeChange(listener: () => void) {
   listeners.add(listener);
