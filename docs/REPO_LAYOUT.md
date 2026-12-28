@@ -27,6 +27,7 @@ seatgate/
       auth/               session cookies of shoppers and the admin
       event/              events, sections, seats, admission rate, sales numbers
       hold/               create, release and expire holds
+      booking/            reads what someone has bought
       payment/            checkout, confirm, capture, cancel, webhook inbox, audit
       waitroom/           Lua scripts, tickets, admission tokens
       seatmap/            snapshot loop and server-sent events
@@ -54,7 +55,7 @@ seatgate/
     grafana/              the dashboard
     nginx/
     terraform/            the AWS setup, never applied
-  docs/                   this folder
+  docs/                   this folder, and the demo video
 ```
 
 ## Go choices, briefly

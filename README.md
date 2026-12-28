@@ -1,34 +1,134 @@
 # seatgate
 
-Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
+Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. In load tests, 2,000 shoppers compete for 500 seats and no seat is sold twice.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page creates events, sets the rate and shows the queue and the sales. The same crowd sent against Redis locks instead shows [why Postgres owns the seats](docs/LOAD_TESTS.md#day-12-postgres-holds-or-redis-locks): without a final check in Postgres, up to 400 of 500 seats were sold twice. Traces, metrics and [alerts](docs/ARCHITECTURE.md#observability) show how it is doing. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+[![A sale while an api instance, the webhooks, the worker and Redis fail](docs/images/video.png)](docs/seatgate-demo.mp4)
+
+**[Watch the video](docs/seatgate-demo.mp4), just under 3 minutes.** It has captions and no sound. It shows two people clicking the same seat, a payment, the waiting room, and a sale during which four parts of the system fail.
+
+## What was measured
+
+2,000 shoppers want 500 seats and all arrive within 10 seconds. In the first run everyone may buy at once. In the second they wait in line and 1,500 people a minute are let in.
+
+| | No waiting room | Waiting room |
+| --- | --- | --- |
+| Seats sold twice | **0** | **0** |
+| Seats sold | 500 | 500 |
+| Requests that failed on our side | 0 of 10,179 | 0 of 64,124 |
+| Hold seats, p50 / p95 | 4.9 / 71 ms | 4.3 / 11 ms |
+| Load the seat map, p50 / p95 | 10.8 / 124 ms | 4.3 / 16 ms |
+| Held seat shown to others, p95 | 300 ms | 239 ms |
+| Slowest expired hold ended after | 997 ms | 996 ms |
+
+One run each on 2026-12-28, commit 4896f59. Latency differs a lot between runs without the waiting room: a second one gave 24 ms for the p95 of a hold, and one on GitHub 68 ms. A Linux machine with 4 CPUs and 16 GB ran everything, including k6, so the latencies are higher than they would be with k6 elsewhere. All shoppers share one address, so the rate limits per address are raised for these runs. `make load-spike SHOPPERS=2000` and `make load-sale SHOPPERS=2000` repeat them, and [LOAD_TESTS.md](docs/LOAD_TESTS.md) has every other run.
+
+The load test doesn't ask the database whether it worked. Each shopper writes down what the site told them, and a separate program compares those notes with Postgres and with the money at the payment provider.
+
+**Parts failing during a sale.** `make demo-failure` kills an api instance, blocks all payment webhooks for a minute, kills the worker and kills Redis. All 500 seats were sold, none twice, and each part worked again within 2 seconds of its repair. [Details](docs/LOAD_TESTS.md#day-13-parts-fail-during-a-sale)
+
+**Why Postgres owns the seats, and not a lock in Redis.** The same crowd against three designs:
+
+| Seats sold twice, of 500 | Normal | Slow payments | Slow payments and a Redis restart |
+| --- | --- | --- | --- |
+| Postgres holds (this project) | 0 | 0 | 0 |
+| Redis locks, checked by Postgres at the end | 0 | 0 | 0 |
+| Redis locks only | 0 | **191** | **400** |
+
+The middle design is safe but finds out late: up to 224 people had their card accepted and then got no seats. Their money was never taken. Redis does refuse taken seats about 20 times faster, which this system doesn't need yet. [Details](docs/LOAD_TESTS.md#day-12-postgres-holds-or-redis-locks)
+
+## How it works
+
+```mermaid
+flowchart LR
+    B[Browser: React app and static waiting page]
+    LB[nginx]
+    subgraph Go[One Go binary]
+        A1[api instance 1]
+        A2[api instance 2]
+        W[worker]
+    end
+    PG[(Postgres: seats, holds, bookings, payments)]
+    R[(Redis: queue and rate limits)]
+    S[Stripe sandbox, or fakepay in load tests]
+
+    B --> LB
+    LB --> A1
+    LB --> A2
+    A1 --> PG
+    A2 --> PG
+    A1 --> R
+    A2 --> R
+    W --> PG
+    W --> R
+    W --> S
+    A1 --> S
+    A2 --> S
+    S -- webhooks --> LB
+    B -- card details --> S
+```
+
+1. **Hold.** Holding seats inserts one row per seat in Postgres. A partial unique index allows one live row per seat, whether it is held, being paid for or sold. A hold lasts 5 minutes. The next buyer clears an expired hold in the same transaction, so a late cleanup job never blocks a sale.
+2. **Pay.** The card is authorized, then the seats are booked, and only then is the money taken. If the hold ended in the meantime, the authorization is canceled and nobody needs a refund. Repeated requests and webhooks change nothing. If a webhook never comes, the worker asks Stripe.
+3. **Wait.** Above a set rate, people wait in line. Everyone who comes before the sale opens gets a random place, so a fast script gains nothing. After that it is first come, first served. Being let in means getting a signed token that is valid for 10 minutes.
+4. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
+
+Redis only keeps the line and counts requests. If it is gone, nobody new gets in, but people who are in can still buy.
+
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 14 [decision records](docs/adr/README.md) say what else was considered.
 
 ## Run it
 
-You need Docker, make and git.
+You need Docker, make and git. The first start takes a few minutes, mostly for downloads.
 
 ```bash
+git clone https://github.com/jainishbharti05/seatgate.git
+cd seatgate
 make up seed
 ```
 
-Then open <http://localhost:8080/events/00000000-0000-4000-8000-000000000001>. Open it in a second browser too, and hold a seat in one of them.
+Then open <http://localhost:8080/events/00000000-0000-4000-8000-000000000001>, choose a seat and enter any email. Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat turn grey.
 
-The admin page is at <http://localhost:8080/admin>. The name is `admin` and the password is `seatgate`. This works because everything here is reachable only from your own machine. `.env.example` says how to set another one for `make up-stripe`.
+- **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. The password is public because everything here is reachable only from your own machine.
+- **Dashboard, alerts and traces:** `make up OBSERVE=1` adds [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090/alerts) and [Jaeger](http://localhost:16686).
+- **Stop:** `make down` keeps the data. `make` lists all commands.
 
-`make up OBSERVE=1` also starts a [dashboard](http://localhost:3000), [alerts](http://localhost:9090/alerts) and [traces](http://localhost:16686). It needs ports 3000, 9090 and 16686. `make up` without it stops them again.
+### Pay in the real Stripe sandbox
 
-Sign-in asks for an email and nothing else, so **anyone can sign in as anyone**. That is fine for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
-
-Payments go to `fakepay`, a small stand-in for Stripe, so you need no Stripe account. To pay in the real Stripe sandbox:
-
-1. Copy `.env.example` to `.env` and put in the two [sandbox keys](https://dashboard.stripe.com/test/apikeys), `STRIPE_SECRET_KEY` and `VITE_STRIPE_PUBLISHABLE_KEY`.
+1. Copy `.env.example` to `.env` and put in the two [sandbox keys](https://dashboard.stripe.com/test/apikeys), `STRIPE_SECRET_KEY` and `VITE_STRIPE_PUBLISHABLE_KEY`. `.env.example` also says how to set another admin password.
 2. Run `make up-stripe seed`. It also runs the Stripe CLI in Docker, which passes the webhooks on.
-3. Pay with card 4242 4242 4242 4242, any future date and any CVC. The payment shows up as succeeded in the [Stripe dashboard](https://dashboard.stripe.com/test/payments).
+3. Pay with card 4242 4242 4242 4242, any future date and any CVC. The payment shows up in the [Stripe dashboard](https://dashboard.stripe.com/test/payments).
 
 `make up` switches back. Each keeps its own data.
 
-`make down` stops everything. Run `make` to see the other commands.
+## Check the claims
+
+These need Docker, and anything else the last column names.
+
+| Command | What it shows | Takes or needs |
+| --- | --- | --- |
+| `make load-spike` | 1,000 shoppers want 500 seats at once, through nginx and two api instances | 2 minutes |
+| `make load-sale` | The same crowd waits in line, and nobody gets in faster than the rate allows | 2 to 4 minutes |
+| `make load-limits` | Someone who asks too often gets 429 with `Retry-After`, and others can still buy, also with Redis stopped | 1 minute |
+| `make demo-failure` | Four parts fail during a sale | 6 minutes |
+| `make load-compare` | Postgres holds against Redis locks | 20 minutes, `make down` first |
+| `make test-holds` | One seat never has two owners. The same test must catch a version that is broken on purpose. | Go |
+| `make test-payments` | Webhooks sent twice, out of order or never still give one booking and one charge | Go |
+| `make test-crash` | The same when the api and the worker are killed at every step of a payment | Go |
+| `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
+| `make test-browser` | People buy, wait and lose seats in real browsers | Node, and `make up` first |
+| `make up OBSERVE=1 check-alert` | An alert fires when the worker stops while people wait | 2 to 5 minutes |
+| `make test-stripe` | `fakepay` gives the same answers as the Stripe sandbox | Go and the keys in `.env` |
+| `make test-terraform` | The AWS setup is valid. It needs no AWS account. | 1 minute |
+
+The load tests use a database of their own, and `make up` brings yours back. They can also run on GitHub: Actions, "Load test", "Run workflow". [TESTING.md](docs/TESTING.md) says what each test does and how it could be fooled.
+
+## Limits
+
+- **Anyone can sign in as anyone.** Sign-in asks for an email and nothing else. That is enough for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
+- **It doesn't stop a determined bot.** One account has one place in line, but accounts are free, so 100 accounts get 100 places. The limits per address only slow that down.
+- **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
+- **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
+- **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.
 
 ## Work on it
 
@@ -38,34 +138,9 @@ You also need Go 1.27.5 or newer for the API, and Node 22.12 or newer for the we
 make hooks   # once per clone: refuse commits that contain secrets
 make test    # starts its own Postgres in Docker
 make lint
+make web     # the web app on localhost:5173, reloads as you edit
 ```
 
-`make test-holds` is the proof that a seat never has two owners. It lets 500 users ask for the same seat at once, then has 300 users hold, buy, cancel and abandon seats for 20 seconds. The same load also runs against a version that is broken on purpose, and must catch it overselling.
+After changing SQL in `api/db/`, run `make generate`. [REPO_LAYOUT.md](docs/REPO_LAYOUT.md) explains the folders and the Go choices.
 
-`make test-waitroom` is the proof that the line is fair and can't be skipped. Four workers together keep to one admission rate, and when Redis loses everything, people come back in random order and still get their old places.
-
-`make test-payments` is the proof that one purchase gives one booking and one charge. It delivers Stripe's webhooks twice, out of order or never, makes Stripe fail at each step, and lets the hold end at the worst moment. `make test-crash` goes further and kills the api and the worker at every step of a payment, then starts new ones and checks the same.
-
-Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to the real Stripe sandbox and expects the same answers.
-
-`make test-browser` buys seats through the running system. For the seat map, it opens two real browsers and checks that a seat held in one is refused in the other, and is free again when the timer ends. It also measures how long another browser takes to show a held seat, and fails above half a second. The first run downloads a Chromium.
-
-`make load-spike` sends 1,000 shoppers for 500 seats at once, through nginx and two api instances. Afterwards it compares what each of them was told with Postgres and `fakepay`, and prints latencies. It takes about 2 minutes, needs only Docker and uses a database of its own. `make up` brings yours back.
-
-`make load-sale` sends the same crowd, but the event has a lobby and lets in 1,500 people a minute, so everyone waits in line. It also checks that nobody was let in faster than that. It takes about 2 to 4 minutes.
-
-`make load-limits` sends far too many requests from one account and one address, and checks that they get 429 with `Retry-After` while others can still buy. It also pauses Postgres and stops Redis. It takes about a minute.
-
-`make load-compare` answers why Postgres owns the seats and not a lock in Redis. It sends the same crowd against both designs, normally, with slow payments and with a Redis restart. It takes about 20 minutes. Run `make down` first.
-
-`make demo-failure` kills an api instance, the worker and Redis during a sale and blocks the payment webhooks for a minute. It then shows how fast the line moved on each time, and that no seat was sold twice. It takes about 6 minutes.
-
-The load tests can also run on GitHub: Actions, "Load test", "Run workflow".
-
-`make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
-
-`make test-terraform` checks the [AWS setup](deploy/terraform/README.md). It was never applied, so SeatGate has not run on AWS.
-
-`make web` serves the web app on localhost:5173 and reloads it as you edit.
-
-After changing SQL in `api/db/`, run `make generate`.
+[MIT license](LICENSE)

@@ -2,6 +2,23 @@
 
 `make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
+## Day 15: the final numbers
+
+2,000 shoppers for 500 seats, on 2026-12-28. The cloud machine has 4 CPUs and 16 GB. GitHub's has the same, and the run was started by hand from the "Load test" workflow. No seat was sold twice in any of them, and every check passed.
+
+| | `spike` | `spike` again | [`spike` on GitHub](https://github.com/jainishbharti05/seatgate/actions/runs/52297852325) | `sale` |
+| --- | --- | --- | --- | --- |
+| Commit | 4896f59 | 4896f59 | 19041b4 | 4896f59 |
+| Seats sold | 500 | 500 | 500 | 500 |
+| Server errors | 0 of 10,179 | 0 of 10,331 | 0 of 10,377 | 0 of 64,124 |
+| Hold seats, p50 / p95 / p99 | 4.9 / 71 / 220 ms | 3.8 / 24 / 45 ms | 3.7 / 68 / 177 ms | 4.3 / 11 / 20 ms |
+| Load the seat map, p50 / p95 / p99 | 11 / 124 / 167 ms | 6.5 / 28 / 48 ms | 12 / 123 / 175 ms | 4.3 / 16 / 30 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | 3.3 / 41 / 99 ms | 1.9 / 11 / 23 ms | 2.7 / 15 / 31 ms | 1.2 / 4.4 / 9.8 ms |
+| Held seat shown on other pages, p95 | 300 ms | 250 ms | 301 ms | 239 ms |
+| Slowest expired hold ended after | 997 ms | 950 ms | 991 ms | 996 ms |
+
+**`spike` varies by a factor of three between runs of the same code.** Everyone arrives within 10 seconds, k6 needs the same 4 CPUs, and a few busy moments decide the p95. The code from day 9, run on the same machine in between, gave 41 ms. That lies between the two results, so nothing here says that the later days made it slower. All runs stay below the goal of 150 ms.
+
 ## Day 13: parts fail during a sale
 
 `make demo-failure` on the cloud machine, one run on 2026-12-28, commit f291782. 400 shoppers want 500 seats, and 90 people a minute are let in. [TESTING.md](TESTING.md#failure-demo) says what is broken and when.
@@ -18,7 +35,7 @@
 - **While the worker is dead, nobody is let in and nothing is confirmed.** Both went on by themselves once it was back.
 - **The line survived the kill of Redis.** 0.2% of 23,019 requests failed in the whole run, and nobody had to give up. 13 live seat maps lost their connection and opened it again.
 
-The sale was checked every 250 ms, so the times are only that exact. An earlier run with nearly the same code gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery.
+The sale was checked every 250 ms, so the times are only that exact. An earlier run with nearly the same code gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery. So did the run in the [video](seatgate-demo.mp4), except that people were let in again 1.6 seconds after Redis was back. One visitor in a browser took part in it too, and gave the seats back.
 
 ## Day 12: Postgres holds or Redis locks
 

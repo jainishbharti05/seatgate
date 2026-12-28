@@ -32,6 +32,7 @@ flowchart LR
     W --> R
     W --> S
     A1 --> S
+    A2 --> S
     S -- webhooks --> LB
     B -- card details --> S
 ```
