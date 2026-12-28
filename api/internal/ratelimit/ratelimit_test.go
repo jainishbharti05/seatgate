@@ -36,6 +36,7 @@ func allowed(t *testing.T, l *ratelimit.Limiter, key string, limit ratelimit.Lim
 
 func TestTheBurstPassesAndThenTheRateCounts(t *testing.T) {
 	l, key := newLimiter(testdb.Redis(t)), uuid.New().String()
+	l.WaitForRedis()
 	limit := ratelimit.Limit{PerMinute: 120, Burst: 3} // one every 500 ms
 
 	require.Equal(t, 3, allowed(t, l, key, limit, 3))
@@ -56,6 +57,7 @@ func TestAllInstancesShareOneLimit(t *testing.T) {
 	var instances sync.WaitGroup
 	for range 4 {
 		l := newLimiter(testdb.Redis(t))
+		l.WaitForRedis()
 		for range 25 {
 			instances.Go(func() {
 				if l.Take(t.Context(), key, limit) == 0 {
@@ -71,6 +73,7 @@ func TestAllInstancesShareOneLimit(t *testing.T) {
 func TestRedisForgetsPeopleWhoStop(t *testing.T) {
 	rdb, key := testdb.Redis(t), uuid.New().String()
 	l := newLimiter(rdb)
+	l.WaitForRedis()
 	l.Take(t.Context(), key, ratelimit.Limit{PerMinute: 60, Burst: 5})
 	require.EqualValues(t, 1, rdb.Exists(t.Context(), "limit:"+key).Val())
 	require.Eventually(t, func() bool {

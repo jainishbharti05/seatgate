@@ -37,12 +37,15 @@ type Limiter struct {
 	rdb    *redis.Client
 	logger *slog.Logger
 	memory memory
+	// timeout is redisTimeout, except in tests that must not depend on the speed
+	// of the machine.
+	timeout time.Duration
 	// retryAt is when to try Redis again, in Unix nanoseconds, or 0 while it works.
 	retryAt atomic.Int64
 }
 
 func New(rdb *redis.Client, logger *slog.Logger) *Limiter {
-	return &Limiter{rdb: rdb, logger: logger}
+	return &Limiter{rdb: rdb, logger: logger, timeout: redisTimeout}
 }
 
 // Take counts one request against the limit of key. It returns 0 if the request
@@ -56,7 +59,7 @@ func (l *Limiter) Take(ctx context.Context, key string, limit Limit) time.Durati
 		return l.memory.take(now, key, limit)
 	}
 
-	redisCtx, cancel := context.WithTimeout(ctx, redisTimeout)
+	redisCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	wait, err := takeScript.Run(redisCtx, l.rdb, []string{"limit:" + key}, limit.interval().Microseconds(), limit.Burst).Int64()
 	if err == nil {
