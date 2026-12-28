@@ -1,8 +1,9 @@
-import { expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { colourOf, pictureOf } from "./colours";
 import { DRAWINGS } from "./drawings";
 import { nearestColour } from "./sampleSeats";
 import { shareSeats } from "./seatField";
+import { fitCanvas } from "./seatShape";
 
 test("a show without a picture of its own gets the one of its category", () => {
   expect(pictureOf({ artwork: "train", category: "movie" })).toBe("train");
@@ -41,4 +42,20 @@ test("a crowd shares the seats, and even one person among thousands is seen", ()
   expect(shares[1]).toBe(1);
   expect(shares[3]).toBe(0);
   expect(Math.abs(shares[0]! - shares[2]!)).toBeLessThanOrEqual(2);
+});
+
+describe("fitCanvas", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test.each([
+    { zoom: "zoomed out", ratio: 0.9, pixels: 200 },
+    { zoom: "at a phone's density", ratio: 3, pixels: 400 },
+  ])("clearing canvas.width covers the whole canvas $zoom", ({ ratio, pixels }) => {
+    vi.stubGlobal("devicePixelRatio", ratio);
+    const setTransform = vi.fn();
+    const canvas = { width: 0, height: 0, getContext: () => ({ setTransform }) };
+    fitCanvas(canvas as unknown as HTMLCanvasElement, 200, 100);
+    expect(canvas.width).toBe(pixels);
+    expect(canvas.width * setTransform.mock.calls[0]![0]).toBeGreaterThanOrEqual(canvas.width);
+  });
 });
