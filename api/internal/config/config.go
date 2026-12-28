@@ -23,7 +23,10 @@ type Config struct {
 	// SessionKey signs session cookies. Only the api needs it, so it can be empty.
 	SessionKey []byte
 	// TokenKey signs the tokens of the waiting room. Again only for the api.
-	TokenKey      []byte
+	TokenKey []byte
+	// TicketKey signs the codes on tickets. The api shows them and the worker
+	// emails them, so both need the same one.
+	TicketKey     []byte
 	SecureCookies bool
 	// The admin of the api. Without a hash nobody can sign in as admin.
 	AdminUsername     string
@@ -36,6 +39,9 @@ type Config struct {
 	// SMTPAddr is the mail server of the worker. Without one, emails wait and
 	// nobody gets a code.
 	SMTPAddr string
+	// PublicURL is where people open the web app, for links in emails. Only the
+	// worker needs it. It has no slash at the end.
+	PublicURL string
 	// SkipSignInCode lets everyone sign in as anyone. Only for load tests.
 	SkipSignInCode bool
 	// Only `seatgate import-movies` needs these.
@@ -100,6 +106,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.SessionKey = readKey("SESSION_KEY")
 	cfg.TokenKey = readKey("TOKEN_KEY")
+	cfg.TicketKey = readKey("TICKET_KEY")
 	if insecure := getenv("INSECURE_COOKIES"); insecure != "" {
 		b, err := strconv.ParseBool(insecure)
 		if err != nil {
@@ -117,6 +124,13 @@ func Load(getenv func(string) string) (Config, error) {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			errs = append(errs, errors.New("SMTP_ADDR must be a host and a port, such as localhost:1025"))
 		}
+	}
+	if address := getenv("PUBLIC_URL"); address != "" {
+		u, err := url.Parse(address)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("PUBLIC_URL must be a URL such as http://localhost:8080"))
+		}
+		cfg.PublicURL = strings.TrimRight(address, "/")
 	}
 	if hash := getenv("ADMIN_PASSWORD_HASH"); hash != "" {
 		cfg.AdminUsername, cfg.AdminPasswordHash = getenv("ADMIN_USERNAME"), []byte(hash)

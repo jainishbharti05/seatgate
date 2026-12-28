@@ -5,11 +5,16 @@ const MAILBOX = "http://localhost:8025";
 
 export const newEmail = () => `${crypto.randomUUID()}@example.com`;
 
+/** Every email that was sent to this address, newest first. */
+export async function mailTo(page: Page, email: string): Promise<{ ID: string; Subject: string }[]> {
+  const found = await page.request.get(`${MAILBOX}/api/v1/search`, { params: { query: `to:"${email}"` } });
+  return ((await found.json()) as { messages: { ID: string; Subject: string }[] }).messages;
+}
+
 /** The codes that were sent to this address, newest first. */
 export async function codesFor(page: Page, email: string): Promise<string[]> {
-  const found = await page.request.get(`${MAILBOX}/api/v1/search`, { params: { query: `to:"${email}"` } });
-  const { messages } = (await found.json()) as { messages: { Subject: string }[] };
-  return messages.map((m) => m.Subject.slice(0, 6));
+  const subjects = (await mailTo(page, email)).map((m) => m.Subject);
+  return subjects.filter((s) => s.endsWith("is your SeatGate code")).map((s) => s.slice(0, 6));
 }
 
 /** Waits until this many codes have arrived and returns the newest. */
@@ -28,7 +33,8 @@ export async function askForCode(page: Page, email = newEmail()): Promise<string
 }
 
 /** Fills in an email and its code. The button after it signs in and holds the seats. */
-export async function signIn(page: Page) {
+export async function signIn(page: Page): Promise<string> {
   const email = await askForCode(page);
   await codeField(page).fill(await codeFor(page, email));
+  return email;
 }

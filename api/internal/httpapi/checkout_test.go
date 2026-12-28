@@ -18,7 +18,10 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/ticket"
 )
+
+var codes = ticket.NewCodes([]byte("a ticket key that only this test file uses"))
 
 // A purchase from the first click to the confirmed booking. Only the card form
 // is missing, so the test pays at fakepay itself.
@@ -39,7 +42,7 @@ func TestPurchase(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	payments := payment.NewService(pool, payment.NewStripe("sk_test_fake", stripeServer.URL), logger)
 	api = httpapi.New(httpapi.Deps{
-		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Bookings: booking.NewService(pool), Webhooks: payment.NewInbox(pool, secret),
+		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Bookings: booking.NewService(pool, codes), Webhooks: payment.NewInbox(pool, secret),
 		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true, Admissions: tokens,
 	})
 	newShopper := func() *client {
@@ -76,6 +79,9 @@ func TestPurchase(t *testing.T) {
 	got := decode[hold.Hold](t, shopper.do("GET", path, ""))
 	require.Equal(t, "booked", got.Status)
 	require.Equal(t, "pending_capture", got.Booking.Status)
+	early := decode[booking.Booking](t, shopper.do("GET", "/api/bookings/"+got.Booking.ID.String(), ""))
+	require.Len(t, early.Seats, 2)
+	require.Nil(t, early.Seats[0].Ticket, "there are no tickets before the money is taken")
 	require.NoError(t, payments.Work(t.Context()))
 	require.Equal(t, "confirmed", decode[hold.Hold](t, shopper.do("GET", path, "")).Booking.Status)
 
@@ -85,10 +91,34 @@ func TestPurchase(t *testing.T) {
 	bought := decode[booking.Booking](t, res)
 	require.Equal(t, "confirmed", bought.Status)
 	require.EqualValues(t, 10000, bought.TotalCents)
-	require.Equal(t, []booking.Seat{
-		{ID: seats[0], Section: "Floor", Row: "A", Number: 1},
-		{ID: seats[1], Section: "Floor", Row: "A", Number: 2},
-	}, bought.Seats)
+	require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+	require.Equal(t, eventID, bought.Event.ID)
+	require.Equal(t, "Hall", bought.Event.Venue)
+	require.Len(t, bought.Seats, 2)
+	for i, s := range bought.Seats {
+		require.NotNil(t, s.Ticket)
+		ticketID, err := codes.Parse(s.Ticket.Code)
+		require.NoError(t, err)
+		require.Equal(t, seats[i], testdb.QueryOne[int64](t, pool, `SELECT seat_id FROM tickets WHERE id = $1 AND booking_id = $2`, ticketID, bought.ID))
+		require.Len(t, s.Ticket.QR, 21)
+		require.NotContains(t, logs.String(), s.Ticket.Code)
+		s.Ticket = nil
+		require.Equal(t, booking.Seat{ID: seats[i], Section: "Floor", Row: "A", Number: int32(i + 1)}, s)
+	}
+
+	// The list has the same booking without its tickets, and nobody else's.
+	res = shopper.do("GET", "/api/bookings", "")
+	require.Equal(t, http.StatusOK, res.Code)
+	require.NotContains(t, res.Body.String(), "ticket")
+	type list struct{ Bookings []booking.Booking }
+	mine := decode[list](t, res).Bookings
+	require.Len(t, mine, 1)
+	require.Equal(t, bought.ID, mine[0].ID)
+	require.Len(t, mine[0].Seats, 2)
+	require.JSONEq(t, `{"bookings":[]}`, other.do("GET", "/api/bookings", "").Body.String())
+	stranger := &client{t: t, api: api, cookies: map[string]string{}}
+	requireError(t, stranger.do("GET", "/api/bookings", ""), http.StatusUnauthorized, "unauthenticated")
+	requireError(t, stranger.do("GET", bookingPath, ""), http.StatusUnauthorized, "unauthenticated")
 	requireError(t, other.do("GET", bookingPath, ""), http.StatusNotFound, "not_found")
 	requireError(t, shopper.do("GET", "/api/bookings/not-a-uuid", ""), http.StatusNotFound, "not_found")
 

@@ -82,12 +82,14 @@ func runAudits(ctx context.Context, q *store.Queries) ([]audit, error) {
 	drift, err2 := q.AuditClaimDrift(ctx)
 	mismatch, err3 := q.AuditBookingMismatch(ctx)
 	unbooked, err4 := q.AuditCapturedWithoutBooking(ctx)
+	tickets, err5 := q.AuditTicketMismatch(ctx)
 	return []audit{
 		{"Seats sold twice", len(soldTwice)},
 		{"Seats that disagree with their hold", len(drift)},
 		{"Bookings with other seats than their hold", len(mismatch)},
 		{"Payments taken without a booking", len(unbooked)},
-	}, errors.Join(err1, err2, err3, err4)
+		{"Paid seats without a ticket, or the other way round", len(tickets)},
+	}, errors.Join(err1, err2, err3, err4, err5)
 }
 
 // loadCaptures asks fakepay which payments took money. It leaves out those of

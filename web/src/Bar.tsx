@@ -10,6 +10,7 @@ export function Bar({ name = "SeatGate", home = "/", children }: { name?: string
     <header className="bar">
       <a className="wordmark" href={home}>{name}</a>
       {children}
+      {home === "/" && <a className="link" href="/orders">Your orders</a>}
       <button type="button" className="link" onClick={switchTheme}>
         {theme === "dark" ? "Light mode" : "Dark mode"}
       </button>

@@ -5,7 +5,7 @@ Status: approved on 2026-12-27 and built by 2026-12-28. The [top-level README](.
 Read in this order:
 
 1. [ARCHITECTURE.md](ARCHITECTURE.md): components and how a purchase flows
-2. [adr/](adr/README.md): 16 decisions, each saying whether it differs from the first brief for the project
+2. [adr/](adr/README.md): 17 decisions, each saying whether it differs from the first brief for the project
 3. [WORK_PLAN.md](WORK_PLAN.md): day by day, with acceptance checks
 4. [RISKS.md](RISKS.md): risks and open questions
 

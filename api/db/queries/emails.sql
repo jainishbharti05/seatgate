@@ -1,6 +1,6 @@
 -- name: QueueEmail :exec
-INSERT INTO emails (recipient, subject, body_text, body_html, expires_at)
-VALUES (@recipient, @subject, @body_text, @body_html, now() + make_interval(secs => @valid_seconds));
+INSERT INTO emails (recipient, subject, body_text, body_html, images, expires_at)
+VALUES (@recipient, @subject, @body_text, @body_html, @images, now() + make_interval(secs => @valid_seconds));
 
 -- name: LeaseEmails :many
 -- A worker that dies while it sends leaves the row, and after the 30 seconds
@@ -14,7 +14,7 @@ WHERE e.id IN (
     LIMIT @batch_size
     FOR UPDATE SKIP LOCKED
 )
-RETURNING e.id, e.recipient, e.subject, e.body_text, e.body_html, e.attempts;
+RETURNING e.id, e.recipient, e.subject, e.body_text, e.body_html, e.images, e.attempts;
 
 -- name: DeleteSentEmail :exec
 DELETE FROM emails WHERE id = @id;

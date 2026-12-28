@@ -34,7 +34,7 @@ if [ "$scenario" = limits ]; then
 fi
 
 echo "Starting SeatGate with its own database for load tests"
-$compose up --build --detach --wait --remove-orphans --quiet-pull web worker redis fakepay ${OBSERVERS:-}
+$compose up --build --detach --wait --remove-orphans --quiet-pull web worker redis mailpit fakepay ${OBSERVERS:-}
 # If the api containers were just replaced, nginx can know none of them for some
 # seconds, and that would count as server errors. Starting again, it asks at once.
 $compose restart web

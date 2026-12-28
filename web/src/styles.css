@@ -37,6 +37,7 @@ body { --p: var(--plain); }
 .paper-theatre { --p: var(--theatre); }
 .paper-sport { --p: var(--sport); }
 .paper-movie { --p: var(--movie); }
+.paper-plain { --p: var(--plain); }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -105,6 +106,7 @@ h1 {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+a.link { display: inline-flex; align-items: center; }
 .inline-select { display: flex; align-items: center; gap: 8px; }
 .inline-select select {
   min-height: 44px;
@@ -401,7 +403,8 @@ form .card-error { margin-bottom: 12px; }
   font-weight: 700;
   transition: transform 0.2s var(--settle);
 }
-.action:active:enabled { transform: scale(0.98); }
+a.action { display: inline-grid; place-items: center; text-align: center; text-decoration: none; }
+.action:active:enabled, a.action:active { transform: scale(0.98); }
 .action:disabled { opacity: 0.6; cursor: progress; }
 .action.secondary { background: none; color: inherit; }
 .action + .action, .card-form + .action { margin-top: 10px; }
@@ -417,6 +420,7 @@ form .card-error { margin-bottom: 12px; }
 .pass { grid-template-columns: minmax(0, 1fr) 250px; max-width: 900px; margin-top: 28px; }
 .pass .ticket-main, .pass .ticket-end { padding: 34px; }
 .pass .ticket-end { display: grid; align-content: end; gap: 4px; }
+.pass .ticket-end .action { margin-top: 14px; }
 .pass .artwork { height: 92px; margin-bottom: 24px; }
 .pass .ticket-main:has(.film-poster) { grid-template-columns: 150px minmax(0, 1fr); }
 .pass h2 { margin-bottom: 10px; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1; letter-spacing: -0.03em; text-wrap: balance; }
@@ -424,6 +428,22 @@ form .card-error { margin-bottom: 12px; }
 .torn .ticket-end { animation: tear 0.8s 0.35s var(--settle) both; }
 @keyframes tear { to { transform: translateX(16px) rotate(2.4deg); } }
 .after { display: flex; flex-wrap: wrap; gap: 0 28px; align-items: center; margin-top: 32px; }
+
+/* What someone has booked */
+
+.lead { max-width: 38rem; margin-top: 14px; overflow-wrap: anywhere; }
+.sent { margin-top: 32px; }
+.sent + .after { margin-top: 8px; }
+.sign-in { max-width: 20rem; }
+.over { margin-top: 44px; font-size: 1.4rem; }
+.orders { max-width: 900px; margin-top: 24px; }
+.over + .orders { margin-top: 14px; }
+.tickets { display: grid; gap: 22px; margin: 28px 0; }
+.admit { grid-template-columns: minmax(0, 1fr) 290px; margin-top: 0; }
+.admit .ticket-end { align-content: center; padding: 26px; }
+.admit-show { margin-top: 18px; }
+.qr { display: block; width: 100%; border-radius: var(--corner); }
+.ticket-code { margin-top: 8px; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 
 .waiting h1 { margin: 8px 0 24px; font-variant-numeric: tabular-nums; }
 .waiting .ticket-main p + p { margin-top: 12px; }
@@ -468,7 +488,7 @@ form .card-error { margin-bottom: 12px; }
 
 @media (max-width: 700px) {
   .bar { gap: 0 18px; min-height: 60px; }
-  .account { order: 1; width: 100%; font-size: 0.95rem; }
+  .account, .city { order: 1; width: 100%; font-size: 0.95rem; }
   /* One line each, or the filters would fill the screen. */
   .chips { flex-wrap: nowrap; margin-inline: -16px; padding-inline: 16px 40px; overflow-x: auto; scrollbar-width: none; mask: linear-gradient(90deg, #000 calc(100% - 40px), #0000); }
   .search { flex-basis: 100%; }
@@ -499,6 +519,8 @@ form .card-error { margin-bottom: 12px; }
       radial-gradient(circle var(--notch) at 0 0, #0000 98%, #000) left / 51% 100% no-repeat,
       radial-gradient(circle var(--notch) at 100% 0, #0000 98%, #000) right / 51% 100% no-repeat;
   }
+  .admit .ticket-end { justify-items: center; }
+  .qr { max-width: 300px; }
   .facts { grid-template-columns: 1fr 1fr; }
   .torn .ticket-end { animation-name: tear-down; }
   .day { grid-template-columns: minmax(0, 1fr); }

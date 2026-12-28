@@ -32,6 +32,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"DATABASE_URL": "postgres://x", "HTTP_ADDR": ":9000", "LOG_LEVEL": "debug",
 		"SESSION_KEY": "12345678901234567890123456789012", "INSECURE_COOKIES": "true",
 		"REDIS_URL": "redis://x", "TOKEN_KEY": "abcdefghijklmnopqrstuvwxyz123456",
+		"TICKET_KEY": "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456", "PUBLIC_URL": "https://tickets.example/",
 		"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_WEBHOOK_SECRET": "whsec_x", "STRIPE_API_BASE": "http://localhost:8090",
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
@@ -43,6 +44,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		DatabaseURL: "postgres://x", HTTPAddr: ":9000", LogLevel: slog.LevelDebug,
 		RedisURL:   "redis://x",
 		SessionKey: []byte("12345678901234567890123456789012"), TokenKey: []byte("abcdefghijklmnopqrstuvwxyz123456"),
+		TicketKey: []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"), PublicURL: "https://tickets.example",
 		StripeSecretKey: "sk_test_x", StripeWebhookSecret: "whsec_x", StripeAPIBase: "http://localhost:8090",
 		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
 		SMTPAddr: "localhost:1025", SkipSignInCode: true,
@@ -55,7 +57,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 
 func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := config.Load(env(map[string]string{
-		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
+		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "TICKET_KEY": "short", "PUBLIC_URL": "localhost:8080", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
 		"ADMIN_PASSWORD_HASH": "my password", "OTEL_EXPORTER_OTLP_ENDPOINT": "localhost:4318", "TRACE_RATIO": "5",
 		"SHUTDOWN_DELAY": "15", "SMTP_ADDR": "localhost", "SKIP_SIGN_IN_CODE": "perhaps", "TMDB_READ_TOKEN": "0123456789",
@@ -63,6 +65,8 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
 	require.ErrorContains(t, err, "TOKEN_KEY")
+	require.ErrorContains(t, err, "TICKET_KEY")
+	require.ErrorContains(t, err, "PUBLIC_URL")
 	require.ErrorContains(t, err, "INSECURE_COOKIES")
 	require.ErrorContains(t, err, "LOG_LEVEL")
 	require.ErrorContains(t, err, "IP_LIMIT_PER_MINUTE")

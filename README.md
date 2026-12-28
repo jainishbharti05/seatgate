@@ -72,11 +72,12 @@ flowchart LR
 1. **Hold.** Holding seats inserts one row per seat in Postgres. A partial unique index allows one live row per seat, whether it is held, being paid for or sold. A hold lasts 5 minutes. The next buyer clears an expired hold in the same transaction, so a late cleanup job never blocks a sale.
 2. **Pay.** The card is authorized, then the seats are booked, and only then is the money taken. If the hold ended in the meantime, the authorization is canceled and nobody needs a refund. Repeated requests and webhooks change nothing. If a webhook never comes, the worker asks Stripe.
 3. **Wait.** Above a set rate, people wait in line. Everyone who comes before the sale opens gets a random place, so a fast script gains nothing. After that it is first come, first served. Being let in means getting a signed token that is valid for 10 minutes.
-4. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
+4. **Show the ticket.** Each paid seat gets its own QR code, on the page "Your orders" and by email. The code holds a random number and a signature, and nothing about the person. The tickets are stored in the same transaction that confirms the booking.
+5. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
 
 Redis only keeps the line and counts requests. If it is gone, nobody new gets in, but people who are in can still buy.
 
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 16 [decision records](docs/adr/README.md) say what else was considered.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 17 [decision records](docs/adr/README.md) say what else was considered.
 
 ## Run it
 
@@ -88,7 +89,7 @@ cd seatgate
 make up seed
 ```
 
-`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email address, even an invented one. No real email is sent: the 6-digit code for signing in arrives in the [local mailbox](http://localhost:8025). Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat go dark.
+`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email address, even an invented one. No real email is sent: the 6-digit code for signing in arrives in the [local mailbox](http://localhost:8025). Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Your tickets are then under "Your orders", and in the mailbox. Open the page in a second browser too and watch the seat go dark.
 
 - **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. The password is public because everything here is reachable only from your own machine.
 - **Dashboard, alerts and traces:** `make up OBSERVE=1` adds [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090/alerts) and [Jaeger](http://localhost:16686).
@@ -138,9 +139,10 @@ The load tests use a database of their own, and `make up` brings yours back. The
 
 ## Limits
 
-- **Emails stay on your machine.** The codes for signing in go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service with a password and a domain, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
+- **Emails stay on your machine.** The codes for signing in and the tickets go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service with a password and a domain, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
 - **It doesn't stop a determined bot.** One account has one place in line, but every email address makes an account, so 100 addresses get 100 places. The limits per address only slow that down.
 - **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
+- **Nothing scans the tickets yet.** They have QR codes, but there is no page for the entrance.
 - **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
 - **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.
 

@@ -53,6 +53,7 @@ type Holds interface {
 }
 
 type Bookings interface {
+	List(ctx context.Context, userID uuid.UUID) ([]booking.Booking, error)
 	Get(ctx context.Context, userID, bookingID uuid.UUID) (booking.Booking, error)
 }
 
@@ -173,6 +174,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{event_id}/queue", s.joinQueue)
 			r.Get("/events/{event_id}/queue", s.pollQueue)
 			r.Delete("/events/{event_id}/queue", s.leaveQueue)
+			r.Get("/bookings", s.listBookings)
 			r.Get("/bookings/{booking_id}", s.getBooking)
 			r.Group(func(r chi.Router) {
 				r.Use(s.limitInProgress)

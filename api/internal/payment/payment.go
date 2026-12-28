@@ -54,6 +54,9 @@ type Service struct {
 	queries *store.Queries
 	stripe  *Stripe
 	logger  *slog.Logger
+	// OnConfirmed runs in the transaction that confirms a booking, so either both
+	// happen or neither. It can be nil. Only the worker confirms bookings.
+	OnConfirmed func(ctx context.Context, q *store.Queries, bookingID uuid.UUID) error
 }
 
 func NewService(pool *pgxpool.Pool, stripe *Stripe, logger *slog.Logger) *Service {

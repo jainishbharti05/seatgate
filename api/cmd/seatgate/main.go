@@ -37,6 +37,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/ratelimit"
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 	"github.com/jainishbharti05/seatgate/api/internal/telemetry"
+	"github.com/jainishbharti05/seatgate/api/internal/ticket"
 	"github.com/jainishbharti05/seatgate/api/internal/title"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
@@ -118,6 +119,8 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	if err := errors.Join(
 		required("REDIS_URL", cfg.RedisURL != ""),
 		required("STRIPE_SECRET_KEY", cfg.StripeSecretKey != ""),
+		required("TICKET_KEY", len(cfg.TicketKey) > 0),
+		required("PUBLIC_URL", cfg.PublicURL != ""),
 	); err != nil {
 		return err
 	}
@@ -142,6 +145,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return err
 	}
 	payments := payment.NewService(pool, payment.NewStripe(cfg.StripeSecretKey, cfg.StripeAPIBase), logger)
+	payments.OnConfirmed = booking.NewConfirmation(ticket.NewCodes(cfg.TicketKey), cfg.PublicURL).Queue
 
 	logger.Info("worker started")
 	var jobs sync.WaitGroup
@@ -217,6 +221,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		required("REDIS_URL", cfg.RedisURL != ""),
 		required("SESSION_KEY", len(cfg.SessionKey) > 0),
 		required("TOKEN_KEY", len(cfg.TokenKey) > 0),
+		required("TICKET_KEY", len(cfg.TicketKey) > 0),
 		required("STRIPE_SECRET_KEY", cfg.StripeSecretKey != ""),
 		required("STRIPE_WEBHOOK_SECRET", cfg.StripeWebhookSecret != ""),
 	); err != nil {
@@ -288,7 +293,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Seats:       seats.hub,
 		Holds:       seats.holds,
 		Payments:    seats.payments,
-		Bookings:    booking.NewService(readPool),
+		Bookings:    booking.NewService(readPool, ticket.NewCodes(cfg.TicketKey)),
 		Webhooks:    payment.NewInbox(readPool, cfg.StripeWebhookSecret),
 		Auth:        auth.NewService(readPool, cfg.SessionKey),
 		Admin:       auth.NewAdmin(cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionKey),

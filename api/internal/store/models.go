@@ -36,6 +36,7 @@ type Email struct {
 	NextAttemptAt time.Time
 	LastError     *string
 	CreatedAt     time.Time
+	Images        []byte
 }
 
 type Event struct {
@@ -123,6 +124,14 @@ type SignInCode struct {
 	CodeHash  []byte
 	Attempts  int32
 	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type Ticket struct {
+	ID        int64
+	BookingID uuid.UUID
+	SeatID    int64
 	UsedAt    *time.Time
 	CreatedAt time.Time
 }

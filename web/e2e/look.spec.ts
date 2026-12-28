@@ -23,7 +23,7 @@ test("the page follows the computer until the visitor picks a mode, on every pag
   const event = await (await request.get(`/api/events/${eventId}`)).json();
   // Without an answer, the waiting page stays instead of asking for the email.
   await page.route("**/queue", (route) => route.abort());
-  for (const path of ["/", `/titles/${event.title_id}`, `/events/${eventId}`, `/events/${eventId}/wait`]) {
+  for (const path of ["/", `/titles/${event.title_id}`, `/events/${eventId}`, `/events/${eventId}/wait`, "/orders"]) {
     await page.goto(path);
     await expect(page.getByRole("button", { name: "Light mode" })).toBeVisible();
     await background(page).toHaveCSS("background-color", DARK);
@@ -38,7 +38,7 @@ test("no page is wider than the screen", async ({ page, request }) => {
   const eventId = newEvent(60);
   const event = await (await request.get(`/api/events/${eventId}`)).json();
   await page.route("**/queue", (route) => route.abort());
-  for (const path of ["/", "/?soon=1", `/titles/${event.title_id}`, `/events/${eventId}`, `/events/${eventId}/wait`, "/admin"]) {
+  for (const path of ["/", "/?soon=1", `/titles/${event.title_id}`, `/events/${eventId}`, `/events/${eventId}/wait`, "/orders", "/admin"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);

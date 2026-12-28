@@ -3,6 +3,7 @@ package email
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"mime"
@@ -12,6 +13,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"time"
 	"uuid"
 )
@@ -84,24 +86,70 @@ func encode(id uuid.UUID, m Message, now time.Time) ([]byte, error) {
 		fmt.Fprintf(&out, "%s: %s\r\n", header[0], header[1])
 	}
 	out.WriteString("\r\n")
-	for _, part := range [][2]string{{"text/plain", m.Text}, {"text/html", m.HTML}} {
-		w, err := parts.CreatePart(textproto.MIMEHeader{
-			"Content-Type":              {part[0] + "; charset=utf-8"},
-			"Content-Transfer-Encoding": {"quoted-printable"},
-		})
-		if err != nil {
+	if err := writeText(parts, "text/plain", m.Text); err != nil {
+		return nil, err
+	}
+	if len(m.Images) == 0 {
+		if err := writeText(parts, "text/html", m.HTML); err != nil {
 			return nil, err
 		}
-		qp := quotedprintable.NewWriter(w)
-		if _, err := io.WriteString(qp, part[1]); err != nil {
-			return nil, err
-		}
-		if err := qp.Close(); err != nil {
-			return nil, err
-		}
+	} else if err := writeWithImages(parts, m); err != nil {
+		return nil, err
 	}
 	if err := parts.Close(); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func writeText(parts *multipart.Writer, mediaType, text string) error {
+	w, err := parts.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {mediaType + "; charset=utf-8"},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	if err != nil {
+		return err
+	}
+	qp := quotedprintable.NewWriter(w)
+	if _, err := io.WriteString(qp, text); err != nil {
+		return err
+	}
+	return qp.Close()
+}
+
+// writeWithImages writes one part that contains the HTML and its images.
+func writeWithImages(parts *multipart.Writer, m Message) error {
+	var inside bytes.Buffer
+	related := multipart.NewWriter(&inside)
+	if err := writeText(related, "text/html", m.HTML); err != nil {
+		return err
+	}
+	for _, image := range m.Images {
+		w, err := related.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {"image/png"},
+			"Content-Transfer-Encoding": {"base64"},
+			"Content-ID":                {"<" + image.contentID() + ">"},
+			"Content-Disposition":       {mime.FormatMediaType("inline", map[string]string{"filename": image.Name + ".png"})},
+		})
+		if err != nil {
+			return err
+		}
+		// Lines in an email are at most 76 characters long.
+		for line := range slices.Chunk([]byte(base64.StdEncoding.EncodeToString(image.PNG)), 76) {
+			if _, err := fmt.Fprintf(w, "%s\r\n", line); err != nil {
+				return err
+			}
+		}
+	}
+	if err := related.Close(); err != nil {
+		return err
+	}
+	w, err := parts.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {`multipart/related; type="text/html"; boundary=` + related.Boundary()},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(inside.Bytes())
+	return err
 }
