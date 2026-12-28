@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
     "test:browser": "playwright test"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "@vitejs/plugin-react": "6.4.0",
     "oxlint": "1.100.0",
     "typescript": "7.1.2",
-    "vite": "8.4.6"
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   }
 }

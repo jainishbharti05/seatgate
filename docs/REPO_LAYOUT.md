@@ -49,6 +49,15 @@ seatgate/
       migrations/         goose SQL files
       queries/            SQL that sqlc reads
   web/                    React, TypeScript, Vite. The waiting page is wait.html, without React.
+    src/
+      app/                starts the app, and which page belongs to an address
+      features/           one folder for each thing people do: browse, title, booking, orders,
+                          account, waiting, admin. Pages, their parts and their hooks are together.
+      components/         parts that several features use
+      api/                requests to our api, and the types of what it answers
+      lib/                small functions about money, time and text, and shared hooks
+      theme/              light and dark mode
+    e2e/                  Playwright tests against the running system
   loadtest/               k6 scripts, run.sh, compare.sh and break.sh, which breaks things for `make demo-failure`
   deploy/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, a mail server, fakepay

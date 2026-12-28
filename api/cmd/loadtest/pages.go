@@ -23,7 +23,7 @@ const (
 	pagesAddr = ":9000"
 	// openTimeout is how long a page may wait for its first seats.
 	openTimeout  = 20 * time.Second
-	reconnectMin = 500 * time.Millisecond // like web/src/liveSeats.ts
+	reconnectMin = 500 * time.Millisecond // like web/src/features/booking/liveSeats.ts
 	reconnectMax = 2500 * time.Millisecond
 	// stayOpen pages stay until the end, so there is something to compare with
 	// Postgres when the sale is over.
