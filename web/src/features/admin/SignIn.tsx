@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { adminApi } from "../../api/admin";
 import { messageOf } from "./explain";
+import styles from "./SignIn.module.css";
 
 /** Admins have a name and a password, not a code by email. */
 export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
@@ -22,12 +23,12 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   }
 
   return (
-    <form className="admin-sign-in" onSubmit={submit}>
+    <form className={`panel ${styles.form}`} onSubmit={submit}>
       <h1>Sign in</h1>
       <label className="field">Username<input name="username" autoComplete="username" required /></label>
       <label className="field">Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button type="submit" className="action" disabled={busy}>Sign in</button>
-      {failure && <p className="card-error" role="alert">{failure}</p>}
+      <button type="submit" className="button" disabled={busy}>Sign in</button>
+      {failure && <p className="error" role="alert">{failure}</p>}
     </form>
   );
 }

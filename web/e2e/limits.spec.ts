@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { deleteEvents, newEvent } from "./database";
 import { signIn } from "./signIn";
+import { inLine } from "./waiting";
 
 test.afterEach(deleteEvents);
 
@@ -65,8 +66,7 @@ test("the page doesn't forget a hold because of a 429", async ({ page }) => {
 test("the waiting page keeps the place when it asked too often", async ({ page }) => {
   await chooseSeat(page, newEvent(300, 600, 0));
   await hold(page).click();
-  const inLine = page.getByRole("heading", { name: "You are number 1 in line" });
-  await expect(inLine).toBeVisible();
+  await expect(inLine(page, 0)).toBeVisible();
   // First a wait that is too long for one request, then a short one.
   const waits = [30, 1];
   await page.clock.install();
@@ -81,7 +81,7 @@ test("the waiting page keeps the place when it asked too often", async ({ page }
   await page.clock.runFor(5_000);
   await expect.poll(() => waits.length).toBe(0);
   await page.clock.runFor(5_000);
-  await expect(inLine).toBeVisible();
+  await expect(inLine(page, 0)).toBeVisible();
 });
 
 test("a seat map that keeps being refused asks less and less often", async ({ page }) => {

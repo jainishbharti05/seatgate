@@ -1,0 +1,3 @@
+.facts { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-top: 26px; }
+.facts dt { color: var(--quiet); font-size: 0.875rem; }
+.facts dd { font-weight: 600; }

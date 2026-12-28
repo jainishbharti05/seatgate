@@ -1,0 +1,24 @@
+/* The large panel at the gate. It says one thing, readable at arm's length. */
+.ready, .failure, .admitted, .refused {
+  display: grid;
+  gap: 10px;
+  align-content: end;
+  min-height: 460px;
+  padding: 36px;
+  border-radius: 64px 64px 16px 16px;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+  transition: opacity 0.3s;
+}
+.failure { color: var(--alert); font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
+/* The same in both modes, because staff learn these two by heart. */
+.admitted { background: var(--go); color: #fff; }
+.refused { background: var(--stop); color: #fff; }
+.admitted[data-past], .refused[data-past] { opacity: 0.4; }
+
+:is(.ready, .admitted, .refused) h2 { font-size: clamp(2.4rem, 5vw, 4rem); line-height: 1; letter-spacing: -0.035em; }
+.seat { font-size: 1.5rem; font-weight: 600; line-height: 1.25; }
+
+@media (max-width: 860px) {
+  .ready, .failure, .admitted, .refused { min-height: 250px; padding: 26px; border-radius: 44px 44px 12px 12px; }
+}

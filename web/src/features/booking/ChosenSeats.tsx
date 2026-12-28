@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Event, Section } from "../../api/types";
 import { count } from "../../lib/text";
 import { SignInForm } from "../account/SignInForm";
+import styles from "./ChosenSeats.module.css";
 import { NothingChosen } from "./NothingChosen";
 import { SeatList } from "./SeatList";
 import type { Booking } from "./useBooking";
@@ -22,17 +23,17 @@ export function ChosenSeats({ booking, event, sections }: { booking: Booking; ev
     <>
       <h2 ref={heading} tabIndex={-1}>{count(selected.size, "seat")} chosen</h2>
       <SeatList sections={sections} seatIds={selected} />
-      <p className="choose-again">
+      <p className={styles.again}>
         {found && <button type="button" className="link" disabled={busy} onClick={() => booking.findSeats(found)}>Find others</button>}
         <button type="button" className="link" disabled={busy} onClick={booking.startAgain}>Start again</button>
       </p>
       {selected.size >= maxSeats && (
-        <p className="at-most">
+        <p>
           {maxSeats < event.max_seats_per_hold ? `With the ${booked} you have, that is the most for one person.` : "That is the most one person can hold."}
         </p>
       )}
       {user ? (
-        <button type="button" className="action" disabled={busy} onClick={() => booking.holdSeats()}>
+        <button type="button" className="button wide" disabled={busy} onClick={() => booking.holdSeats()}>
           {busy ? "One moment…" : holdThem}
         </button>
       ) : (

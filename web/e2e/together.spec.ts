@@ -7,12 +7,17 @@ test.afterEach(deleteEvents);
 
 /** The numbers of the seats that are chosen or held, in order. */
 const chosen = (page: Page) =>
-  page.locator(".hall [aria-pressed=true]").evaluateAll((seats) => seats.map((seat) => Number(seat.textContent)));
+  page.getByRole("main").getByRole("button", { pressed: true }).evaluateAll((seats) => seats.map((seat) => Number(seat.textContent)));
 
 const sideBySide = (seats: number[]) => seats.every((n, i) => n === seats[0]! + i);
 
+const more = (page: Page) => page.getByRole("button", { name: "One seat more" });
+const fewer = (page: Page) => page.getByRole("button", { name: "One seat fewer" });
+
 async function find(page: Page, count: number) {
-  await page.getByRole("radio", { name: count === 1 ? "1 seat" : `${count} seats` }).check();
+  const now = async () => Number((await page.getByRole("button", { name: /^Find \d/ }).textContent())!.match(/\d+/));
+  while ((await now()) < count) await more(page).click();
+  while ((await now()) > count) await fewer(page).click();
   await page.getByRole("button", { name: count === 1 ? "Find 1 seat" : `Find ${count} seats` }).click();
 }
 
@@ -109,7 +114,8 @@ test("nobody gets more than ten seats for one show", async ({ page }) => {
   // The page knows it from the start now.
   await page.reload();
   await expect(page.getByText("You have 8 seats for this show, so you can pick up to 2 more on the map.")).toBeVisible();
-  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Find 2 seats" })).toBeVisible();
+  await expect(more(page)).toBeDisabled();
 });
 
 test("someone with ten seats is told so and finds their tickets", async ({ page }) => {
@@ -124,6 +130,6 @@ test("someone with ten seats is told so and finds their tickets", async ({ page 
   await expect(page.getByRole("heading", { name: "You have 10 seats for this show" })).toBeVisible();
   await page.getByRole("button", { name: "Seat 11", exact: true }).click();
   expect(await chosen(page)).toEqual([]);
-  await page.getByRole("link", { name: "Show your tickets" }).click();
+  await page.getByRole("link", { name: "See your tickets" }).click();
   await expect(page).toHaveURL(/\/orders$/);
 });

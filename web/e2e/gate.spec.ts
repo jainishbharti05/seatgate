@@ -53,9 +53,11 @@ async function openGate(page: Page, eventId: string) {
   await page.context().addCookies(cookies);
   await page.goto(`/admin/events/${eventId}`);
   await page.getByRole("link", { name: "Scan tickets at the entrance" }).click();
-  await expect(page.getByText("Hold a ticket's QR code in front of the camera")).toBeVisible();
+  await expect(page.getByText("Hold a ticket’s QR code in front of the camera")).toBeVisible();
 }
 
+const GREEN = "rgb(18, 113, 91)";
+const RED = "rgb(179, 32, 58)";
 const answer = (page: Page) => page.getByRole("status");
 const verdict = (page: Page) => answer(page).getByRole("heading");
 
@@ -77,8 +79,8 @@ test("the camera lets a ticket in once, and refuses it when it is shown again", 
   page.on("request", (r) => void (r.url().endsWith("/scans") && scans++));
   await page.getByRole("button", { name: "Start the camera" }).click();
   await expect(verdict(page)).toHaveText("Let in");
-  await expect(answer(page)).toContainText("Row A, seat 1");
-  await expect(page.locator(".decision")).toHaveClass(/past/); // the ticket is gone
+  await expect(answer(page)).toContainText("Floor, row A, seat 1");
+  await expect(answer(page).locator("[data-past]")).toBeVisible(); // the ticket is gone
   expect(scans, "a ticket that stays in front of the camera is one scan").toBe(1);
   await expect(verdict(page)).toHaveText("Already used", { timeout: 10_000 });
 
@@ -101,13 +103,15 @@ test("typed codes work, also carelessly, and every refusal says why", async ({ p
   await openGate(page, eventId);
   await type(page, "0000 0000 0000 0000");
   await expect(verdict(page)).toHaveText("Not valid");
+  await expect(answer(page).locator("> div")).toHaveCSS("background-color", RED);
   await expect(page.getByLabel("Ticket code")).toHaveValue("0000 0000 0000 0000");
   await type(page, first!.code.match(/.{4}/g)!.join(" ").toLowerCase());
   await expect(verdict(page)).toHaveText("Let in");
-  await expect(answer(page)).toContainText("Row A, seat 1");
+  await expect(answer(page)).toContainText("Floor, row A, seat 1");
+  await expect(answer(page).locator("> div")).toHaveCSS("background-color", GREEN);
   await expect(page.getByLabel("Ticket code")).toHaveValue("");
   await type(page, second!.code);
-  await expect(answer(page)).toContainText("Row A, seat 2");
+  await expect(answer(page)).toContainText("Floor, row A, seat 2");
   await expect(verdict(page)).toHaveText("Let in");
   await type(page, first!.code);
   await expect(verdict(page)).toHaveText("Already used");

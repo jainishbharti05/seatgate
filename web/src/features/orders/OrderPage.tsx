@@ -1,16 +1,19 @@
 import { useCallback, useEffect } from "react";
+import { serverNow } from "../../api/serverClock";
 import { api } from "../../api/shop";
 import type { Order } from "../../api/types";
 import { TmdbCredit } from "../../components/TmdbCredit";
 import { money } from "../../lib/money";
 import { paths } from "../../lib/paths";
 import { count } from "../../lib/text";
-import { dateTime, dayAndTime } from "../../lib/time";
+import { dateTime, dayAndTime, longDayOrToday } from "../../lib/time";
 import { usePageTitle } from "../../lib/usePageTitle";
+import { inColourOf } from "../../pictures/colours";
 import { MyPage } from "../account/MyPage";
 import { useMine } from "../account/useMine";
 import { CancelledOrder } from "./CancelledOrder";
 import { CancelOrder } from "./CancelOrder";
+import styles from "./OrderPage.module.css";
 import { SeatTicket } from "./SeatTicket";
 
 const POLL_MS = 2000;
@@ -37,44 +40,74 @@ export function OrderPage({ orderId }: { orderId: string }) {
       why="Use the one you booked with. We send you a 6-digit code."
       action="Show my tickets"
       missing="This account has no such order. If you booked with another email, sign out and use that one."
-      paper={order && (order.status === "canceled" ? "paper-plain" : `paper-${order.event.category}`)}
     >
       {order && (
-        <>
-          <h1>{order.event.name}</h1>
-          <p className="lead">
-            {order.event.venue}, {order.event.city}<br />
-            {dayAndTime(order.event.starts_at, order.event.time_zone)}
-          </p>
-          <Explanation order={order} />
+        <div className={styles.order} {...inColourOf(order.event)}>
+          <OrderHeading order={order} />
           {order.status === "canceled" && <CancelledOrder order={order} />}
-          <ul className="tickets">
-            {order.seats.map((seat) => seat.ticket && <li key={seat.id}><SeatTicket order={order} seat={seat} /></li>)}
-          </ul>
           {order.status === "confirmed" && (
-            <p className="lead">
-              {count(order.seats.length, "seat")}, {money(order.total_cents)} paid on {dateTime(order.created_at)}.
-              {user && ` The tickets were also sent to ${user.email}.`}
-            </p>
+            <>
+              <Tickets order={order} />
+              <p className="prose">
+                {count(order.seats.length, "seat")}, {money(order.total_cents)} paid on {dateTime(order.created_at)}.
+                {user && ` The tickets were also sent to ${user.email}.`}
+              </p>
+              <CancelOrder order={order} onChange={reload} />
+            </>
           )}
-          {order.status === "confirmed" && <CancelOrder order={order} onChange={reload} />}
-          <p className="after"><a href={paths.orders}>All your orders</a></p>
+          <p><a className="link" href={paths.orders}>All your tickets</a></p>
           {order.event.tmdb_id !== null && <TmdbCredit filmId={order.event.tmdb_id} />}
-        </>
+        </div>
       )}
     </MyPage>
+  );
+}
+
+/** Looks forward to the show while there is one to go to. */
+function OrderHeading({ order }: { order: Order }) {
+  const { name, venue, city, starts_at, time_zone } = order.event;
+  const now = serverNow();
+  if (order.status === "confirmed" && Date.parse(starts_at) > now) {
+    const when = longDayOrToday(starts_at, time_zone, now);
+    return (
+      <div>
+        <h1>See you {when === "today" ? when : `on ${when}`}</h1>
+        <Explanation order={order} />
+      </div>
+    );
+  }
+  return (
+    <div>
+      <h1>{name}</h1>
+      <p className="quiet">{venue}, {city}, {dayAndTime(starts_at, time_zone)}</p>
+      <Explanation order={order} />
+    </div>
+  );
+}
+
+/** Next to each other, and they stop one by one when someone swipes. */
+function Tickets({ order }: { order: Order }) {
+  const seats = order.seats.filter((seat) => seat.ticket);
+  return (
+    // Not every browser lets the keyboard scroll it without this.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+    <ul className={styles.tickets} tabIndex={0} aria-label={count(seats.length, "ticket")}>
+      {seats.map((seat, i) => (
+        <li key={seat.id}><SeatTicket order={order} seat={seat} position={`Ticket ${i + 1} of ${seats.length}`} /></li>
+      ))}
+    </ul>
   );
 }
 
 function Explanation({ order }: { order: Order }) {
   switch (order.status) {
     case "confirmed":
-      return <p className="lead">Show a QR code at the entrance. Each one lets one person in, once.</p>;
+      return <p className="prose">Show a QR code at the entrance. Each one lets one person in, once.</p>;
     case "pending_capture":
-      return <p className="lead" role="status">Your payment is being confirmed. The tickets appear here in a moment.</p>;
+      return <p className="prose" role="status">Your payment is being confirmed. The tickets appear here in a moment.</p>;
     case "capture_failed":
-      return <p className="lead">The payment could not be completed, so the seats were released. You have not been charged.</p>;
+      return <p className="prose">The payment could not be completed, so the seats were released. You have not been charged.</p>;
     case "canceled":
-      return <p className="lead">You cancelled this order on {dateTime(order.canceled_at!)}. Its tickets no longer work.</p>;
+      return <p className="prose">You cancelled this order on {dateTime(order.canceled_at!)}. Its tickets no longer work.</p>;
   }
 }

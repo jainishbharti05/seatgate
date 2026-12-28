@@ -1,24 +1,17 @@
 import { serverNow } from "../../../api/serverClock";
 import type { Event, ScanAnswer } from "../../../api/types";
 import { clock, dayAndTime, dayKey } from "../../../lib/time";
+import styles from "./answer.module.css";
 import type { Shown } from "./useScanner";
 
-/** Whoever gets in has their stub torn off. A refused ticket stays whole. */
+/** The answer has to be clear from two steps away, so the word and the colour both say it. */
 export function Decision({ event, answer, past }: Shown & { event: Event }) {
   const [verdict, reason] = explainAnswer(answer, event);
-  const admitted = answer.result === "admitted";
   return (
-    <div className={`ticket pass decision ${admitted ? `torn paper-${event.category}` : "refused"} ${past ? "past" : ""}`}>
-      <div className="ticket-main">
-        <h2>{verdict}</h2>
-        <p>{reason}</p>
-      </div>
-      {"seat" in answer && (
-        <div className="ticket-end">
-          <p className="big">Row {answer.seat.row}, seat {answer.seat.number}</p>
-          <p>{answer.seat.section}</p>
-        </div>
-      )}
+    <div className={answer.result === "admitted" ? styles.admitted : styles.refused} data-past={past || undefined}>
+      <h2>{verdict}</h2>
+      {"seat" in answer && <p className={styles.seat}>{answer.seat.section}, row {answer.seat.row}, seat {answer.seat.number}</p>}
+      <p>{reason}</p>
     </div>
   );
 }

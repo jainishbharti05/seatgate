@@ -1,0 +1,8 @@
+.form { flex: 1 1 260px; max-width: 420px; margin-right: auto; }
+:global(.logo):has(~ .form) { margin-right: 0; }
+
+@media (max-width: 860px) {
+  /* In a second line, on the home page together with the city. */
+  .form { order: 1; flex-basis: 62%; max-width: none; }
+  :global(.logo):has(~ .form) { margin-right: auto; }
+}

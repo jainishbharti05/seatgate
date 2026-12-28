@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { addShowtime, deleteEvents, newEvent, sellSeat } from "./database";
+import { addShowtime, deleteEvents, newEvent, sellSeat, startAtNoon } from "./database";
 
 test.afterEach(deleteEvents);
 
 test("one title shows all its venues and times, and each time has its own seats", async ({ page, request }) => {
   const eventId = newEvent(60);
+  startAtNoon(eventId); // so that three hours later is still the same day
   addShowtime(eventId, 3);
   const otherVenue = `Annex ${crypto.randomUUID()}`;
   addShowtime(eventId, 5, otherVenue);
@@ -16,7 +17,7 @@ test("one title shows all its venues and times, and each time has its own seats"
     await page.goto("/");
     await expect(stub).toContainText("2 showtimes", { timeout: 1000 });
   }).toPass({ timeout: 20_000 });
-  await expect(stub).toContainText("From $50");
+  await expect(stub).toContainText("from $50");
   await stub.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(event.name);
   const first = page.getByRole("region", { name: `${event.venue}, Mumbai` });

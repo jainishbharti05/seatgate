@@ -6,24 +6,25 @@ import { useEffect, useState, type FormEvent } from "react";
 import { money } from "../../../lib/money";
 import { useTheme } from "../../../theme/useTheme";
 import { CARD_FORM_ERROR, isAuthorized, type CardFormProps } from "./cardForm";
+import styles from "./cardForm.module.css";
 
 // The fields are in Stripe's own frame, so our stylesheet can't reach them.
-// These are its colours --ink, --alert and --bg.
-const look = (ink: string, alert: string, paper: string): Appearance => ({
+// These are its colours --ink, --quiet, --alert and --bg.
+const look = (ink: string, quiet: string, alert: string, background: string): Appearance => ({
   theme: "flat",
   variables: {
     colorPrimary: ink,
     colorText: ink,
+    colorTextPlaceholder: quiet,
     colorDanger: alert,
-    colorBackground: paper,
-    borderRadius: "3px",
+    colorBackground: background,
+    borderRadius: "10px",
     fontFamily: "sans-serif",
   },
-  rules: { ".Input": { border: `1px solid ${ink}` } },
 });
 const APPEARANCE = {
-  light: look("#17161a", "#a3203f", "#ffffff"),
-  dark: look("#f2f0f4", "#ff9db0", "#17161a"),
+  light: look("#1d1a26", "#625d70", "#b3203a", "#ffffff"),
+  dark: look("#f3f0f7", "#aea8bb", "#ff9aa9", "#16141b"),
 };
 
 /** The card goes from Stripe's frame to Stripe. We never see it. */
@@ -51,7 +52,7 @@ export default function StripeForm(props: CardFormProps) {
 
   const theme = useTheme();
 
-  if (failed) return <p className="card-error" role="alert">{CARD_FORM_ERROR}</p>;
+  if (failed) return <p className="error" role="alert">{CARD_FORM_ERROR}</p>;
   if (!stripe) return <p>Loading the card form…</p>;
   return (
     <Elements stripe={stripe} options={{ clientSecret, appearance: APPEARANCE[theme] }}>
@@ -89,14 +90,14 @@ function CardFields({ amountCents, onAuthorized }: CardFormProps) {
   }
 
   return (
-    <form className="card-form" onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit}>
       <PaymentElement
         options={{ layout: "tabs", wallets: { applePay: "never", googlePay: "never", link: "never" } }}
         onReady={() => setReady(true)}
         onLoadError={() => setError(CARD_FORM_ERROR)}
       />
-      {error && <p className="card-error" role="alert">{error}</p>}
-      <button type="submit" className="action" disabled={!ready || working}>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="button wide" disabled={!ready || working}>
         {working ? "Paying…" : `Pay ${money(amountCents)}`}
       </button>
     </form>

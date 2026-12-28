@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { adminApi } from "../../api/admin";
 import type { Explain } from "./explain";
+import styles from "./RateForm.module.css";
 
 /** Changes how many people the waiting room lets in. */
 export function RateForm({ eventId, rate, explain }: { eventId: string; rate: number; explain: Explain }) {
@@ -23,12 +24,12 @@ export function RateForm({ eventId, rate, explain }: { eventId: string; rate: nu
   }
 
   return (
-    <form className="rate" onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit}>
       <label className="field">
         New rate
         <input type="number" required min={0} max={100_000} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
-      <button type="submit" className="action" disabled={busy}>Change rate</button>
+      <button type="submit" className="button button-outline" disabled={busy}>Change rate</button>
       <p role="status">{notice || "0 lets nobody in."}</p>
     </form>
   );

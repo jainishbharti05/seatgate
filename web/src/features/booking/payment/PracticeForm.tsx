@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { money } from "../../../lib/money";
 import { isAuthorized, type CardFormProps } from "./cardForm";
+import styles from "./cardForm.module.css";
 
 // Where `make up` starts fakepay. See api/internal/fakepay.
 const FAKEPAY = "http://localhost:8090";
@@ -31,7 +32,7 @@ export default function PracticeForm({ clientSecret, amountCents, onAuthorized }
   }
 
   return (
-    <form className="card-form" onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit}>
       <fieldset disabled={working}>
         <legend>Practice payment. No real card is needed.</legend>
         <label>
@@ -48,8 +49,8 @@ export default function PracticeForm({ clientSecret, amountCents, onAuthorized }
           A card that is declined
         </label>
       </fieldset>
-      {error && <p className="card-error" role="alert">{error}</p>}
-      <button type="submit" className="action" disabled={working}>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="button wide" disabled={working}>
         {working ? "Paying…" : `Pay ${money(amountCents)}`}
       </button>
     </form>

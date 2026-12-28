@@ -64,6 +64,13 @@ export function startIn(eventId: string, hours: number) {
   sql(`UPDATE events SET starts_at = now() + interval '${hours} hours' WHERE id = '${eventId}'`);
 }
 
+/** Moves the start to noon at the venue, in two days. */
+export function startAtNoon(eventId: string) {
+  sql(`
+    UPDATE events e SET starts_at = (date_trunc('day', now() AT TIME ZONE v.time_zone) + interval '2 days 12 hours') AT TIME ZONE v.time_zone
+    FROM venues v WHERE v.id = e.venue_id AND e.id = '${eventId}'`);
+}
+
 /** Someone gets in with the first ticket of this event. */
 export function useFirstTicket(eventId: string) {
   sql(`

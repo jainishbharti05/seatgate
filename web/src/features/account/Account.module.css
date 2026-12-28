@@ -1,0 +1,8 @@
+.account { display: flex; gap: 16px; align-items: center; }
+.account span { overflow: hidden; color: var(--quiet); text-overflow: ellipsis; white-space: nowrap; }
+.account button { flex: none; }
+
+@media (max-width: 860px) {
+  /* In a line of its own below the rest. */
+  .account { order: 1; width: 100%; justify-content: space-between; }
+}

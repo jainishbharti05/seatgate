@@ -6,7 +6,9 @@ import { usePageTitle } from "../../../lib/usePageTitle";
 import type { Explain } from "../explain";
 import { useExplained } from "../useExplained";
 import { Camera } from "./Camera";
+import answerStyles from "./answer.module.css";
 import { Decision } from "./Decision";
+import styles from "./GatePage.module.css";
 import { useScanner } from "./useScanner";
 
 /** Scans the tickets of one event at the entrance. */
@@ -24,19 +26,30 @@ export function GatePage({ eventId, explain }: { eventId: string; explain: Expla
 
   return (
     <>
-      <p><a href={paths.adminEvent(eventId)}>Queue and sales</a></p>
+      <a className="link" href={paths.adminEvent(eventId)}>Queue and sales</a>
       {event && (
         <>
-          <h1 className="gate-title">{event.name}</h1>
-          <p>{event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}</p>
-          <div className="gate">
-            <Camera onFrame={look} />
-            <div>
-              {failure && <p className="gate-failure" role="alert">{failure}</p>}
+          <h1 className={styles.name}>{event.name}</h1>
+          <p className="quiet">{event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}</p>
+          <div className={styles.gate}>
+            <div className={styles.answer}>
+              {failure && <p className={answerStyles.failure} role="alert">{failure}</p>}
               <div role="status" aria-busy={busy}>
-                {shown ? <Decision key={shown.scanId} event={event} {...shown} /> : !failure && <p className="gate-ready">Hold a ticket's QR code in front of the camera, or type the 16 characters below it.</p>}
+                {shown ? (
+                  <Decision key={shown.scanId} event={event} {...shown} />
+                ) : (
+                  !failure && (
+                    <div className={answerStyles.ready}>
+                      <h2>Ready</h2>
+                      <p>Hold a ticket’s QR code in front of the camera, or type the 16 characters below it.</p>
+                    </div>
+                  )
+                )}
               </div>
-              <form className="gate-code" onSubmit={submit}>
+            </div>
+            <div className={styles.input}>
+              <Camera onFrame={look} />
+              <form className={styles.code} onSubmit={submit}>
                 <label className="field">
                   Ticket code
                   <input
@@ -44,13 +57,13 @@ export function GatePage({ eventId, explain }: { eventId: string; explain: Expla
                     value={typed} onChange={(e) => setTyped(e.target.value)}
                   />
                 </label>
-                <button type="submit" className="action" disabled={busy}>Check ticket</button>
+                <button type="submit" className="button" disabled={busy}>Check ticket</button>
               </form>
             </div>
           </div>
         </>
       )}
-      {eventFailure && <p className="card-error" role="alert">{eventFailure}</p>}
+      {eventFailure && <p className="error" role="alert">{eventFailure}</p>}
     </>
   );
 }

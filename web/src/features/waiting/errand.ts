@@ -8,6 +8,7 @@ export type Errand = {
   seatIds: number[];
   eventName: string;
   category: Category;
+  artwork: string;
   saleStartsAt: string;
   /** The waiting is over, so the event page should hold the seats now. */
   admitted: boolean;

@@ -62,7 +62,7 @@ func TestABookingSendsItsTickets(t *testing.T) {
 		require.Contains(t, body, "not endorsed or certified by TMDB")
 	}
 	require.Contains(t, m.HTML, "Rain &amp; Songs")
-	require.Contains(t, m.HTML, "#f7c3d0", "the paper of a concert")
+	require.Contains(t, m.HTML, "#94306f", "the colour of a concert")
 	require.NotContains(t, m.HTML, "ZgotmplZ", "what html/template writes when it refuses a value")
 
 	require.Len(t, m.Inline, 2)

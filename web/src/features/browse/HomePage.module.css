@@ -1,0 +1,4 @@
+.heading { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: baseline; margin-bottom: 18px; }
+.heading h1 { font-size: clamp(1.6rem, 2.6vw, 2.1rem); }
+.soon { margin-top: 76px; }
+.soon > p { margin: 6px 0 24px; }

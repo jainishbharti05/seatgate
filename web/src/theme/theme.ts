@@ -1,4 +1,4 @@
-// Light and dark mode. styles.css has the colours, and follows the computer
+// Light and dark mode. styles/tokens.css has the colours, and follows the computer
 // unless data-theme on the <html> element says otherwise. public/theme.js
 // sets that before anything is drawn, so no page flashes.
 import { browserStorage } from "../lib/storage";
@@ -6,7 +6,7 @@ import { browserStorage } from "../lib/storage";
 export type Theme = "light" | "dark";
 
 const KEY = "seatgate-theme";
-const PAPER: Record<Theme, string> = { light: "#ffffff", dark: "#17161a" }; // --bg in styles.css
+const PAPER: Record<Theme, string> = { light: "#ffffff", dark: "#16141b" }; // --bg in styles/tokens.css
 
 const system = matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();

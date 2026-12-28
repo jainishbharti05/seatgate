@@ -1,5 +1,5 @@
-import "@fontsource-variable/familjen-grotesk/wght.css";
-import "../styles.css";
+import "@fontsource-variable/onest/wght.css";
+import "../styles/base.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

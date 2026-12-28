@@ -1,0 +1,24 @@
+.days {
+  display: flex;
+  gap: 6px;
+  /* Room for the outline and the hover, which scrolling would cut off. */
+  margin: -6px;
+  padding: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.days button {
+  flex: none;
+  min-width: 54px;
+  height: 58px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--seat);
+  background: var(--soft);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  transition: transform 0.25s var(--ease);
+}
+.days b { display: block; font-size: 1.125rem; font-weight: 600; }
+.days button:hover { transform: translateY(-3px); }
+.days button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }

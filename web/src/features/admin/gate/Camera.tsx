@@ -1,5 +1,6 @@
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
+import styles from "./Camera.module.css";
 
 const PAUSE_MS = 80;
 // Enough for a code that fills a sixth of the picture, and quick on old phones.
@@ -81,15 +82,15 @@ export function Camera({ onFrame }: { onFrame: (text: string | undefined) => voi
   }
 
   return (
-    <div className="camera">
-      <div className="camera-view">
+    <div>
+      <div className={styles.view}>
         {wanted ? (
-          <video ref={video} className={mirrored ? "mirrored" : ""} muted playsInline aria-label="Camera" />
+          <video ref={video} className={mirrored ? styles.mirrored : undefined} muted playsInline aria-label="Camera" />
         ) : (
-          <button type="button" className="action" onClick={turnOn}>Start the camera</button>
+          <button type="button" className="button" onClick={turnOn}>Start the camera</button>
         )}
       </div>
-      {problem && <p className="card-error" role="alert">{problem}</p>}
+      {problem && <p className="error" role="alert">{problem}</p>}
       {wanted && <button type="button" className="link" onClick={() => setState("off")}>Stop the camera</button>}
     </div>
   );

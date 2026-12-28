@@ -43,13 +43,22 @@ export const clock = (iso: string, zone: string) => format(iso, zone, CLOCK);
 /** "Thu, Dec 31" at the venue. */
 export const day = (iso: string, zone: string) => format(iso, zone, DAY);
 
-/** The same, but "Today" and "Tomorrow" for those two. */
-export function dayName(iso: string, zone: string, now: number): string {
-  const key = dayKey(iso, zone);
-  if (key === dayKey(new Date(now).toISOString(), zone)) return "Today";
-  if (key === dayKey(new Date(now + 24 * 60 * 60 * 1000).toISOString(), zone)) return "Tomorrow";
-  return day(iso, zone);
-}
+const isToday = (iso: string, zone: string, now: number) => dayKey(iso, zone) === dayKey(new Date(now).toISOString(), zone);
+
+/** "Today, 7:30 PM" or "Thu, Dec 31, 7:30 PM" at the venue. */
+export const dayOrToday = (iso: string, zone: string, now: number) =>
+  isToday(iso, zone, now) ? `Today, ${clock(iso, zone)}` : `${day(iso, zone)}, ${clock(iso, zone)}`;
+
+/** "today" or "Thursday, December 31" at the venue. */
+export const longDayOrToday = (iso: string, zone: string, now: number) =>
+  isToday(iso, zone, now) ? "today" : format(iso, zone, { weekday: "long", day: "numeric", month: "long" });
+
+/** What a small calendar tile shows: "Thu" or "Today", "31" and "December". */
+export const dayParts = (iso: string, zone: string, now: number) => ({
+  name: isToday(iso, zone, now) ? "Today" : format(iso, zone, { weekday: "short" }),
+  number: format(iso, zone, { day: "numeric" }, "en-US"),
+  month: format(iso, zone, { month: "long" }),
+});
 
 /** Day and time at the venue. It names the time zone only if the visitor is in another one. */
 export const dayAndTime = (iso: string, zone: string) =>

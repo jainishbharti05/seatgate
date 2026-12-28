@@ -1,0 +1,13 @@
+.name { margin: 4px 0 8px; font-size: clamp(1.5rem, 3.2vw, 2.2rem); }
+.gate { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 56px; align-items: start; margin-top: 24px; }
+.answer { order: 1; }
+.input { display: grid; gap: 24px; }
+.code { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.code label { flex: 1 1 14rem; }
+.code input { font-size: 1.2rem; text-transform: uppercase; }
+
+@media (max-width: 860px) {
+  /* The answer comes first, where staff see it without scrolling. */
+  .gate { grid-template-columns: minmax(0, 1fr); }
+  .answer { order: 0; }
+}

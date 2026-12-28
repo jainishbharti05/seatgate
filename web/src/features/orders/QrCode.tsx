@@ -7,7 +7,7 @@ export function QrCode({ rows, label }: { rows: string[]; label: string }) {
     .flatMap((row, y) => [...row.matchAll(/1+/g)].map((run) => `M${run.index} ${y}h${run[0].length}v1h-${run[0].length}z`))
     .join("");
   return (
-    <svg className="qr" viewBox={`${-EDGE} ${-EDGE} ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges">
+    <svg viewBox={`${-EDGE} ${-EDGE} ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges">
       <path fill="#fff" d={`M${-EDGE} ${-EDGE}h${size}v${size}h-${size}z`} />
       <path fill="#000" d={squares} />
     </svg>

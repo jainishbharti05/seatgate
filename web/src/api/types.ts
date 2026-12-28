@@ -8,7 +8,7 @@ export type Title = {
   id: string;
   name: string;
   category: Category;
-  /** A drawing in artwork.tsx. Empty means the one of the category. */
+  /** A drawing in pictures/drawings.ts. Empty means the one of the category. */
   artwork: string;
   /** Empty when there is only the drawing. */
   poster_url: string;

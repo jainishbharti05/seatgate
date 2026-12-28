@@ -1,0 +1,22 @@
+.pass {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  width: 100%;
+  max-width: 760px;
+  overflow: hidden;
+  border-radius: 44px 44px 12px 12px;
+  background: var(--soft);
+}
+.strip { grid-column: 1 / -1; padding: 26px 26px 0; }
+.picture { aspect-ratio: 60 / 14; }
+.text { display: grid; gap: 18px; align-content: start; padding: 28px 0 32px 32px; }
+.aside { display: grid; gap: 10px; align-content: start; padding: 28px 32px 32px; }
+.pass h2 { font-size: 1.75rem; }
+
+@media (max-width: 700px) {
+  .pass { grid-template-columns: minmax(0, 1fr); border-radius: 34px 34px 10px 10px; }
+  .strip { padding: 20px 20px 0; }
+  .picture { aspect-ratio: 32 / 12; }
+  .text { padding: 22px 22px 0; }
+  .aside { padding: 22px; }
+}

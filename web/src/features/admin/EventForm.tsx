@@ -6,6 +6,8 @@ import { paths } from "../../lib/paths";
 import { categories } from "../../lib/shows";
 import { count } from "../../lib/text";
 import type { Explain } from "./explain";
+import styles from "./EventForm.module.css";
+import fieldStyles from "./fields.module.css";
 import { SectionFields, type SectionDraft } from "./SectionFields";
 
 const emptySection = (key: number): SectionDraft => ({ key, name: "", price: "50.00", rows: "10", seatsPerRow: "20" });
@@ -80,9 +82,9 @@ export function EventForm({ explain }: { explain: Explain }) {
   }
 
   return (
-    <form className="admin-form" onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit}>
       <h2>New event</h2>
-      <div className="fields">
+      <div className={fieldStyles.fields}>
         <label className="field">Event name<input name="name" required maxLength={200} /></label>
         <label className="field">
           Category
@@ -98,14 +100,14 @@ export function EventForm({ explain }: { explain: Explain }) {
       </div>
       <p>Times are in your time zone. The waiting room opens 5 minutes before the sale.</p>
 
-      <fieldset>
+      <fieldset className="panel">
         <legend>Details for the event page</legend>
         <p>
           Only for a title or venue that is new. Use the same name and category again to add another
           showtime of a title, and its details stay as they are.
         </p>
         <label className="field">Description<textarea name="description" rows={3} maxLength={2000} /></label>
-        <div className="fields">
+        <div className={fieldStyles.fields}>
           <label className="field">Languages, with commas<input name="languages" maxLength={200} /></label>
           <label className="field">Length in minutes<input name="duration" type="number" min={1} max={1440} /></label>
           <label className="field">Minimum age<input name="min_age" type="number" min={0} max={21} defaultValue={0} /></label>
@@ -128,8 +130,8 @@ export function EventForm({ explain }: { explain: Explain }) {
         </button>
       )}
       <p>{count(seats, "seat")}</p>
-      <button type="submit" className="action" disabled={busy}>Create event</button>
-      {failure && <p className="card-error" role="alert">{failure}</p>}
+      <button type="submit" className="button" disabled={busy}>Create event</button>
+      {failure && <p className="error" role="alert">{failure}</p>}
     </form>
   );
 }

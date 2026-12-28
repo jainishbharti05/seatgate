@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../api/admin";
 import type { Route } from "../../app/routes";
-import { Bar } from "../../components/Bar";
+import { Header } from "../../components/Header";
 import { paths } from "../../lib/paths";
 import { usePageTitle } from "../../lib/usePageTitle";
 import { AdminEventPage } from "./AdminEventPage";
@@ -41,10 +41,10 @@ export default function AdminPage({ route }: { route: AdminRoute }) {
 
   return (
     <>
-      <Bar name="SeatGate admin" home={paths.admin}>
-        {signedIn && <p className="account"><button type="button" className="link" onClick={signOut}>Sign out</button></p>}
-      </Bar>
-      <main className="page admin">
+      <Header name="SeatGate admin" home={paths.admin}>
+        {signedIn && <button type="button" className="link" onClick={signOut}>Sign out</button>}
+      </Header>
+      <main className="page">
         {failure && <p role="alert">{failure}</p>}
         {signedIn === false && <SignIn onSignedIn={onSignedIn} />}
         {signedIn && <SignedInPage route={route} explain={explain} />}

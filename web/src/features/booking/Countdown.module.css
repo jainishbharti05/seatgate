@@ -1,0 +1,5 @@
+.clock { font-size: 2.9rem; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; line-height: 1; }
+.low { color: var(--alert); }
+.seats { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 4px; max-width: 420px; margin-top: 12px; }
+.seats i { aspect-ratio: 1; border-radius: 34% 34% 14% 14%; background: var(--lit); transition: background-color 0.4s, scale 0.4s; }
+.seats .gone { background: var(--empty); scale: 0.8; }
