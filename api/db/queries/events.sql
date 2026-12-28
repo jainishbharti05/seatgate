@@ -2,14 +2,14 @@
 SELECT EXISTS (SELECT 1 FROM events WHERE id = @event_id);
 
 -- name: ListEvents :many
-SELECT sqlc.embed(e), t.name, v.name AS venue, v.city
+SELECT sqlc.embed(e), t.name, t.category, t.artwork, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id
 ORDER BY e.starts_at, e.id;
 
 -- name: GetEvent :one
-SELECT sqlc.embed(e), t.name, v.name AS venue, v.city
+SELECT sqlc.embed(e), t.name, t.category, t.artwork, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id

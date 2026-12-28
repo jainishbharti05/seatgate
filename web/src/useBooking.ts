@@ -214,6 +214,7 @@ export function useBooking(eventId: string) {
     saveErrand(eventId, {
       seatIds: [...latestSelected.current],
       eventName: event!.name,
+      category: event!.category,
       saleStartsAt: event!.sale_starts_at,
       admitted: false,
     });

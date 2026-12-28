@@ -80,14 +80,14 @@ paths:
       security: []
       responses:
         "200":
-          description: Titles with a showtime to come, soonest first
+          description: Titles with a showtime to come, soonest first. New showtimes and sold seats show up within 10 seconds.
           content:
             application/json:
               schema:
                 type: object
                 required: [titles]
                 properties:
-                  titles: {type: array, items: {$ref: "#/components/schemas/Title"}}
+                  titles: {type: array, items: {$ref: "#/components/schemas/ListedTitle"}}
         "429": {$ref: "#/components/responses/TooMany"}
   /api/titles/{title_id}:
     parameters: [{$ref: "#/components/parameters/TitleId"}]
@@ -554,15 +554,49 @@ components:
     Category: {type: string, enum: [movie, concert, comedy, theatre, sport]}
     Title:
       type: object
-      required: [id, name, category, description, languages, duration_minutes, min_age]
+      required: [id, name, category, artwork, description, languages, duration_minutes, min_age]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         category: {$ref: "#/components/schemas/Category"}
+        artwork: {$ref: "#/components/schemas/Artwork"}
         description: {type: string, description: Can be empty}
         languages: {type: array, items: {type: string}, description: Empty when not known}
         duration_minutes: {type: [integer, "null"], minimum: 1, description: Null when not known}
         min_age: {type: integer, minimum: 0, description: 0 means everyone}
+    Artwork: {type: string, description: The name of a drawing in the web app. Empty means the drawing of the category.}
+    TimeZone: {type: string, description: "The time zone of the venue, such as Asia/Kolkata"}
+    Showtime:
+      type: object
+      required: [event_id, starts_at, sale_starts_at, from_cents, availability]
+      properties:
+        event_id: {type: string, format: uuid, description: The event that has the seats}
+        starts_at: {type: string, format: date-time}
+        sale_starts_at: {type: string, format: date-time}
+        from_cents: {type: integer, format: int64, minimum: 50, description: The cheapest seat}
+        availability:
+          type: string
+          description: "`filling_fast` from 50% sold and `almost_full` from 85%. Seats that are only held don't count. At most 10 seconds old."
+          enum: [available, filling_fast, almost_full, sold_out]
+    ListedTitle:
+      allOf:
+        - {$ref: "#/components/schemas/Title"}
+        - type: object
+          required: [showtimes]
+          properties:
+            showtimes:
+              type: array
+              description: Those that have not started, soonest first
+              minItems: 1
+              items:
+                allOf:
+                  - {$ref: "#/components/schemas/Showtime"}
+                  - type: object
+                    required: [venue, city, time_zone]
+                    properties:
+                      venue: {type: string}
+                      city: {type: string}
+                      time_zone: {$ref: "#/components/schemas/TimeZone"}
     TitleWithVenues:
       allOf:
         - {$ref: "#/components/schemas/Title"}
@@ -574,33 +608,31 @@ components:
               description: Sorted by city and name
               items:
                 type: object
-                required: [id, name, city, address, showtimes]
+                required: [id, name, city, address, time_zone, showtimes]
                 properties:
                   id: {type: string, format: uuid}
                   name: {type: string}
                   city: {type: string}
                   address: {type: string, description: Can be empty}
+                  time_zone: {$ref: "#/components/schemas/TimeZone"}
                   showtimes:
                     type: array
                     description: Those that have not started, soonest first
                     minItems: 1
-                    items:
-                      type: object
-                      required: [event_id, starts_at, sale_starts_at]
-                      properties:
-                        event_id: {type: string, format: uuid, description: The event that has the seats}
-                        starts_at: {type: string, format: date-time}
-                        sale_starts_at: {type: string, format: date-time}
+                    items: {$ref: "#/components/schemas/Showtime"}
     Event:
       type: object
       description: One showtime of a title at a venue, with its own seats and waiting room
-      required: [id, title_id, name, venue, city, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      required: [id, title_id, name, category, artwork, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
       properties:
         id: {type: string, format: uuid}
         title_id: {type: string, format: uuid}
         name: {type: string, description: The name of the title}
+        category: {$ref: "#/components/schemas/Category"}
+        artwork: {$ref: "#/components/schemas/Artwork"}
         venue: {type: string}
         city: {type: string}
+        time_zone: {$ref: "#/components/schemas/TimeZone"}
         starts_at: {type: string, format: date-time}
         lobby_opens_at: {type: string, format: date-time}
         sale_starts_at: {type: string, format: date-time}
@@ -716,7 +748,9 @@ components:
       description: |
         The event becomes a showtime of the title with this name and category, at
         the venue with this name in this city. Those that don't exist are added.
-        Upper and lower case make no difference.
+        Upper and lower case make no difference. The description, languages, length
+        and age limit are for a new title, and the address and time zone for a new
+        venue. They don't change one that exists.
       required: [id, name, category, venue, city, starts_at, sale_starts_at, admit_per_minute, sections]
       properties:
         id: {type: string, format: uuid, description: A new UUID for each event. Keep it when retrying.}
@@ -724,6 +758,12 @@ components:
         category: {$ref: "#/components/schemas/Category"}
         venue: {type: string, minLength: 1, maxLength: 200}
         city: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 2000}
+        languages: {type: array, maxItems: 10, items: {type: string, minLength: 1, maxLength: 200}}
+        duration_minutes: {type: [integer, "null"], minimum: 1, maximum: 1440}
+        min_age: {type: integer, minimum: 0, maximum: 21, description: 0 means everyone}
+        address: {type: string, maxLength: 200}
+        time_zone: {type: string, description: A name from the IANA time zone database. Default is Asia/Kolkata.}
         starts_at: {type: string, format: date-time, description: "In the future, at most 5 years ahead"}
         sale_starts_at: {type: string, format: date-time}
         lobby_opens_at: {type: string, format: date-time, description: Default is 5 minutes before the sale}

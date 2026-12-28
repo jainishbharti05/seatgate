@@ -8,6 +8,8 @@ export type Title = {
   id: string;
   name: string;
   category: Category;
+  /** A drawing in artwork.tsx. Empty means the one of the category. */
+  artwork: string;
   description: string;
   languages: string[];
   /** Null when not known. */
@@ -16,12 +18,30 @@ export type Title = {
   min_age: number;
 };
 
+/** Roughly how much is sold, and up to 10 seconds old. */
+export type Availability = "available" | "filling_fast" | "almost_full" | "sold_out";
+
+export type Showtime = {
+  event_id: string;
+  starts_at: string;
+  sale_starts_at: string;
+  /** The cheapest seat. */
+  from_cents: number;
+  availability: Availability;
+};
+
+export type ListedShowtime = Showtime & { venue: string; city: string; time_zone: string };
+
+/** A title in the list on the home page. */
+export type ListedTitle = Title & { showtimes: ListedShowtime[] };
+
 export type Venue = {
   id: string;
   name: string;
   city: string;
   address: string;
-  showtimes: { event_id: string; starts_at: string; sale_starts_at: string }[];
+  time_zone: string;
+  showtimes: Showtime[];
 };
 
 export type TitleWithVenues = Title & { venues: Venue[] };
@@ -31,8 +51,12 @@ export type Event = {
   id: string;
   title_id: string;
   name: string;
+  category: Category;
+  artwork: string;
   venue: string;
   city: string;
+  /** Of the venue. */
+  time_zone: string;
   starts_at: string;
   sale_starts_at: string;
   /** How many people the waiting room lets in. */
@@ -82,8 +106,16 @@ export type NewEvent = {
   id: string;
   name: string;
   category: Category;
+  /** The next four are only used for a title that is new. */
+  description: string;
+  languages: string[];
+  duration_minutes: number | null;
+  min_age: number;
   venue: string;
   city: string;
+  /** These two are only used for a venue that is new. */
+  address: string;
+  time_zone: string;
   starts_at: string;
   sale_starts_at: string;
   admit_per_minute: number;
@@ -201,7 +233,7 @@ export const api = {
   getSession: () => request<User>("GET", "/session"),
   signIn: (email: string) => request<User>("POST", "/session", { email }),
   signOut: () => request<void>("DELETE", "/session"),
-  listTitles: () => request<{ titles: Title[] }>("GET", "/titles").then((r) => r.titles),
+  listTitles: () => request<{ titles: ListedTitle[] }>("GET", "/titles").then((r) => r.titles),
   getTitle: (titleId: string) => request<TitleWithVenues>("GET", `/titles/${id(titleId)}`),
   listEvents: () => request<{ events: Event[] }>("GET", "/events").then((r) => r.events),
   getEvent: (eventId: string) => request<Event>("GET", `/events/${id(eventId)}`),

@@ -22,8 +22,11 @@ type Event struct {
 	ID              uuid.UUID `json:"id"`
 	TitleID         uuid.UUID `json:"title_id"`
 	Name            string    `json:"name"` // of the title
+	Category        string    `json:"category"`
+	Artwork         string    `json:"artwork"`
 	Venue           string    `json:"venue"`
 	City            string    `json:"city"`
+	TimeZone        string    `json:"time_zone"` // of the venue
 	StartsAt        time.Time `json:"starts_at"`
 	LobbyOpensAt    time.Time `json:"lobby_opens_at"`
 	SaleStartsAt    time.Time `json:"sale_starts_at"`
@@ -97,8 +100,11 @@ func fromRow(row store.GetEventRow) Event {
 		ID:              e.ID,
 		TitleID:         e.TitleID,
 		Name:            row.Name,
+		Category:        row.Category,
+		Artwork:         row.Artwork,
 		Venue:           row.Venue,
 		City:            row.City,
+		TimeZone:        row.TimeZone,
 		StartsAt:        e.StartsAt.UTC(),
 		LobbyOpensAt:    e.LobbyOpensAt.UTC(),
 		SaleStartsAt:    e.SaleStartsAt.UTC(),

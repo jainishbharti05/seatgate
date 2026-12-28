@@ -22,9 +22,10 @@ func TestTitlesMatchTheOpenAPIFile(t *testing.T) {
 	req, res := get(t, api, "/api/titles")
 	require.Equal(t, http.StatusOK, res.Code)
 	requireMatchesOpenAPI(t, req, res)
-	list := decode[struct{ Titles []title.Title }](t, res)
+	list := decode[struct{ Titles []title.Listed }](t, res)
 	require.Len(t, list.Titles, 1)
 	require.Equal(t, titleID, list.Titles[0].ID)
+	require.Equal(t, eventID, list.Titles[0].Showtimes[0].EventID)
 
 	req, res = get(t, api, "/api/titles/"+titleID.String())
 	require.Equal(t, http.StatusOK, res.Code)

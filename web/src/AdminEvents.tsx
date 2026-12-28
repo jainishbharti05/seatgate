@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Category, type Event, type NewEvent } from "./api";
-import { categories, count, dateTime, parseMoney } from "./format";
+import { categories, count, dayAndTime, parseMoney } from "./format";
 
 type Explain = (error: unknown) => string;
 
@@ -21,7 +21,7 @@ export function AdminEvents({ explain }: { explain: Explain }) {
         {events?.map((event) => (
           <li key={event.id}>
             <a href={`/admin/events/${event.id}`}>{event.name}</a>
-            <span>{event.venue}, {event.city}, {dateTime(event.starts_at)}</span>
+            <span>{event.venue}, {event.city}, {dayAndTime(event.starts_at, event.time_zone)}</span>
           </li>
         ))}
       </ul>
@@ -73,8 +73,14 @@ function EventForm({ explain }: { explain: Explain }) {
     const event = {
       name: text("name"),
       category: text("category") as Category,
+      description: text("description"),
+      languages: text("languages").split(",").map((name) => name.trim()).filter(Boolean),
+      duration_minutes: Number(text("duration")) || null,
+      min_age: Number(text("min_age")),
       venue: text("venue"),
       city: text("city"),
+      address: text("address"),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       starts_at: new Date(text("starts_at")).toISOString(),
       sale_starts_at: new Date(text("sale_starts_at")).toISOString(),
       admit_per_minute: Number(text("rate")),
@@ -111,8 +117,22 @@ function EventForm({ explain }: { explain: Explain }) {
         <label className="field">Sale starts<input name="sale_starts_at" type="datetime-local" required defaultValue={times.sale} /></label>
         <label className="field">People let in per minute<input name="rate" type="number" required min={0} max={100_000} defaultValue={100} /></label>
       </div>
-      <p>Use the same name and category again to add another showtime of the same title.</p>
       <p>Times are in your time zone. The waiting room opens 5 minutes before the sale.</p>
+
+      <fieldset>
+        <legend>Details for the event page</legend>
+        <p>
+          Only for a title or venue that is new. Use the same name and category again to add another
+          showtime of a title, and its details stay as they are.
+        </p>
+        <label className="field">Description<textarea name="description" rows={3} maxLength={2000} /></label>
+        <div className="fields">
+          <label className="field">Languages, with commas<input name="languages" maxLength={200} /></label>
+          <label className="field">Length in minutes<input name="duration" type="number" min={1} max={1440} /></label>
+          <label className="field">Minimum age<input name="min_age" type="number" min={0} max={21} defaultValue={0} /></label>
+          <label className="field">Address of the venue<input name="address" maxLength={200} /></label>
+        </div>
+      </fieldset>
 
       {sections.map((s, i) => (
         <fieldset key={s.key}>

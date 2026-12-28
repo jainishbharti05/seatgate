@@ -41,7 +41,7 @@ type Events interface {
 }
 
 type Titles interface {
-	List(ctx context.Context) ([]title.Title, error)
+	List(ctx context.Context) ([]title.Listed, error)
 	Get(ctx context.Context, titleID uuid.UUID) (title.WithVenues, error)
 }
 

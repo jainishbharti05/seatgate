@@ -38,10 +38,17 @@ export function addShowtime(eventId: string, hours: number, otherVenue?: string)
     ? `INSERT INTO venues (name, city) VALUES ('${otherVenue}', 'Delhi') RETURNING id`
     : `SELECT venue_id AS id FROM events WHERE id = '${eventId}'`;
   events.push(sql(`
-    WITH venue AS (${venue})
-    INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-    SELECT e.title_id, venue.id, e.starts_at + interval '${hours} hours', now(), now(), 100
-    FROM events e, venue WHERE e.id = '${eventId}' RETURNING id`));
+    WITH venue AS (${venue}), event AS (
+      INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+      SELECT e.title_id, venue.id, e.starts_at + interval '${hours} hours', now(), now(), 100
+      FROM events e, venue WHERE e.id = '${eventId}' RETURNING id
+    ), section AS (
+      INSERT INTO sections (event_id, name, price_cents, position)
+      SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id
+    ), new_seats AS (
+      INSERT INTO seats (event_id, section_id, row_label, seat_number) SELECT event_id, id, 'A', 1 FROM section
+    )
+    SELECT id FROM event`));
 }
 
 export function setRate(eventId: string, admitPerMinute: number) {

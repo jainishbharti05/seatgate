@@ -13,7 +13,7 @@ import (
 )
 
 const getTitle = `-- name: GetTitle :one
-SELECT id, name, category, description, languages, duration_minutes, min_age, created_at FROM titles WHERE id = $1
+SELECT id, name, category, description, languages, duration_minutes, min_age, created_at, artwork FROM titles WHERE id = $1
 `
 
 func (q *Queries) GetTitle(ctx context.Context, titleID uuid.UUID) (Title, error) {
@@ -28,40 +28,74 @@ func (q *Queries) GetTitle(ctx context.Context, titleID uuid.UUID) (Title, error
 		&i.DurationMinutes,
 		&i.MinAge,
 		&i.CreatedAt,
+		&i.Artwork,
 	)
 	return i, err
 }
 
-const listTitles = `-- name: ListTitles :many
-SELECT t.id, t.name, t.category, t.description, t.languages, t.duration_minutes, t.min_age, t.created_at
-FROM titles t
-JOIN (
-    SELECT title_id, min(starts_at) AS next_start
-    FROM events WHERE starts_at > now()
-    GROUP BY title_id
-) upcoming ON upcoming.title_id = t.id
-ORDER BY upcoming.next_start, t.name, t.id
+const listShowtimes = `-- name: ListShowtimes :many
+SELECT t.id, t.name, t.category, t.description, t.languages, t.duration_minutes, t.min_age, t.created_at, t.artwork, e.id AS event_id, e.starts_at, e.sale_starts_at,
+       v.name AS venue, v.city, v.time_zone,
+       p.from_cents::bigint AS from_cents, n.seats, n.sold
+FROM events e
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
+CROSS JOIN LATERAL (SELECT min(price_cents) AS from_cents FROM sections WHERE event_id = e.id) p
+CROSS JOIN LATERAL (
+    SELECT count(*) AS seats, count(h.id) AS sold
+    FROM seats s
+    LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
+    LEFT JOIN holds h ON h.id = c.hold_id AND h.status = 'booked'
+    WHERE s.event_id = e.id
+) n
+WHERE e.starts_at > now() AND n.seats > 0
+ORDER BY e.starts_at, t.name, e.id
 `
 
-// What can still be seen, soonest first.
-func (q *Queries) ListTitles(ctx context.Context) ([]Title, error) {
-	rows, err := q.db.Query(ctx, listTitles)
+type ListShowtimesRow struct {
+	Title        Title
+	EventID      uuid.UUID
+	StartsAt     time.Time
+	SaleStartsAt time.Time
+	Venue        string
+	City         string
+	TimeZone     string
+	FromCents    int64
+	Seats        int64
+	Sold         int64
+}
+
+// Every showtime to come with its title, its lowest price and how much of it is
+// sold, soonest first. It counts seats by the same rules as SeatMap. That is too
+// much work for each visitor, so title.Service keeps the result for a while.
+func (q *Queries) ListShowtimes(ctx context.Context) ([]ListShowtimesRow, error) {
+	rows, err := q.db.Query(ctx, listShowtimes)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Title
+	var items []ListShowtimesRow
 	for rows.Next() {
-		var i Title
+		var i ListShowtimesRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Category,
-			&i.Description,
-			&i.Languages,
-			&i.DurationMinutes,
-			&i.MinAge,
-			&i.CreatedAt,
+			&i.Title.ID,
+			&i.Title.Name,
+			&i.Title.Category,
+			&i.Title.Description,
+			&i.Title.Languages,
+			&i.Title.DurationMinutes,
+			&i.Title.MinAge,
+			&i.Title.CreatedAt,
+			&i.Title.Artwork,
+			&i.EventID,
+			&i.StartsAt,
+			&i.SaleStartsAt,
+			&i.Venue,
+			&i.City,
+			&i.TimeZone,
+			&i.FromCents,
+			&i.Seats,
+			&i.Sold,
 		); err != nil {
 			return nil, err
 		}
@@ -74,31 +108,44 @@ func (q *Queries) ListTitles(ctx context.Context) ([]Title, error) {
 }
 
 const titleByName = `-- name: TitleByName :one
-INSERT INTO titles (name, category) VALUES ($1, $2)
+INSERT INTO titles (name, category, description, languages, duration_minutes, min_age)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (category, lower(name)) DO UPDATE SET name = titles.name
 RETURNING id
 `
 
 type TitleByNameParams struct {
-	Name     string
-	Category string
+	Name            string
+	Category        string
+	Description     string
+	Languages       []string
+	DurationMinutes *int32
+	MinAge          int32
 }
 
 // Returns the title with this name, and adds it first if there is none. The
 // update changes nothing. Without it, an existing row would not be returned.
 func (q *Queries) TitleByName(ctx context.Context, arg TitleByNameParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, titleByName, arg.Name, arg.Category)
+	row := q.db.QueryRow(ctx, titleByName,
+		arg.Name,
+		arg.Category,
+		arg.Description,
+		arg.Languages,
+		arg.DurationMinutes,
+		arg.MinAge,
+	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
 }
 
 const upcomingShowtimes = `-- name: UpcomingShowtimes :many
-SELECT e.id AS event_id, e.starts_at, e.sale_starts_at,
-       v.id AS venue_id, v.name AS venue_name, v.city, v.address
+SELECT e.id AS event_id, e.starts_at, e.sale_starts_at, p.from_cents::bigint AS from_cents,
+       v.id AS venue_id, v.name AS venue_name, v.city, v.address, v.time_zone
 FROM events e
 JOIN venues v ON v.id = e.venue_id
-WHERE e.title_id = $1 AND e.starts_at > now()
+CROSS JOIN LATERAL (SELECT min(price_cents) AS from_cents FROM sections WHERE event_id = e.id) p
+WHERE e.title_id = $1 AND e.starts_at > now() AND p.from_cents IS NOT NULL
 ORDER BY v.city, v.name, v.id, e.starts_at, e.id
 `
 
@@ -106,13 +153,16 @@ type UpcomingShowtimesRow struct {
 	EventID      uuid.UUID
 	StartsAt     time.Time
 	SaleStartsAt time.Time
+	FromCents    int64
 	VenueID      uuid.UUID
 	VenueName    string
 	City         string
 	Address      string
+	TimeZone     string
 }
 
-// Sorted so that the showtimes of one venue follow each other.
+// Sorted so that the showtimes of one venue follow each other. An event without
+// sections has nothing to sell and is left out, as in ListShowtimes.
 func (q *Queries) UpcomingShowtimes(ctx context.Context, titleID uuid.UUID) ([]UpcomingShowtimesRow, error) {
 	rows, err := q.db.Query(ctx, upcomingShowtimes, titleID)
 	if err != nil {
@@ -126,10 +176,12 @@ func (q *Queries) UpcomingShowtimes(ctx context.Context, titleID uuid.UUID) ([]U
 			&i.EventID,
 			&i.StartsAt,
 			&i.SaleStartsAt,
+			&i.FromCents,
 			&i.VenueID,
 			&i.VenueName,
 			&i.City,
 			&i.Address,
+			&i.TimeZone,
 		); err != nil {
 			return nil, err
 		}
@@ -142,19 +194,26 @@ func (q *Queries) UpcomingShowtimes(ctx context.Context, titleID uuid.UUID) ([]U
 }
 
 const venueByName = `-- name: VenueByName :one
-INSERT INTO venues (name, city) VALUES ($1, $2)
+INSERT INTO venues (name, city, address, time_zone) VALUES ($1, $2, $3, $4)
 ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name
 RETURNING id
 `
 
 type VenueByNameParams struct {
-	Name string
-	City string
+	Name     string
+	City     string
+	Address  string
+	TimeZone string
 }
 
 // The same for a venue.
 func (q *Queries) VenueByName(ctx context.Context, arg VenueByNameParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, venueByName, arg.Name, arg.City)
+	row := q.db.QueryRow(ctx, venueByName,
+		arg.Name,
+		arg.City,
+		arg.Address,
+		arg.TimeZone,
+	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err

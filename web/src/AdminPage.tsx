@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AdminEvent } from "./AdminEvent";
 import { AdminEvents } from "./AdminEvents";
 import { api, ApiError } from "./api";
+import { Bar } from "./Bar";
 
 const isSignedOut = (error: unknown) => error instanceof ApiError && error.status === 401;
 
@@ -34,11 +35,10 @@ export default function AdminPage({ eventId }: { eventId: string | undefined }) 
 
   return (
     <>
-      <header className="bar">
-        <a className="wordmark" href="/admin">SeatGate admin</a>
-        {signedIn && <button type="button" className="link" onClick={signOut}>Sign out</button>}
-      </header>
-      <main className="admin">
+      <Bar name="SeatGate admin" home="/admin">
+        {signedIn && <p className="account"><button type="button" className="link" onClick={signOut}>Sign out</button></p>}
+      </Bar>
+      <main className="page admin">
         {failure && <p role="alert">{failure}</p>}
         {signedIn === false && <SignIn onSignedIn={() => (setFailure(""), setSignedIn(true))} />}
         {signedIn && (eventId ? <AdminEvent eventId={eventId} explain={explain} /> : <AdminEvents explain={explain} />)}
