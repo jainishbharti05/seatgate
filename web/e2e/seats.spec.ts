@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { deleteEvents, newEvent } from "./database";
+import { signIn } from "./signIn";
 
 test.afterEach(deleteEvents);
 
@@ -19,8 +20,7 @@ const taken = (page: Page, n: number) => page.getByRole("button", { name: `Seat 
 
 async function holdSeats(page: Page, ...seats: number[]) {
   for (const n of seats) await seat(page, n).click();
-  const email = page.getByLabel("Your email");
-  if (await email.isVisible()) await email.fill(`${crypto.randomUUID()}@example.com`);
+  if (await page.getByLabel("Your email").isVisible()) await signIn(page);
   await page.getByRole("button", { name: /^Hold \d seat/ }).click();
 }
 

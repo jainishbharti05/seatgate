@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { deleteEvents, newEvent } from "./database";
+import { signIn } from "./signIn";
 
 test.afterEach(deleteEvents);
 
@@ -11,7 +12,7 @@ async function holdTwoSeats(page: Page, eventId: string) {
   await page.goto(`/events/${eventId}`);
   await page.getByRole("button", { name: "Seat 1", exact: true }).click();
   await page.getByRole("button", { name: "Seat 2", exact: true }).click();
-  await page.getByLabel("Your email").fill(`${crypto.randomUUID()}@example.com`);
+  await signIn(page);
   await page.getByRole("button", { name: "Hold 2 seats" }).click();
 }
 

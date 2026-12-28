@@ -25,6 +25,7 @@ flowchart LR
 ## What to know
 
 - **API only.** The web page and real Stripe payments stay local, so it needs no domain, no certificate and no Stripe key.
+- **Signing in as a shopper does not work yet.** It needs a code by email since 2026-12-28, and there is no mail server here. The worker would need one that takes `SMTP_ADDR` without a password, and the check below was made before that change.
 - **Plain HTTP**, because there is no certificate. The admin password travels unprotected, so `allowed_cidr` accepts at most 256 addresses.
 - **No NAT gateway.** Tasks have public addresses, but accept connections only from the load balancer and from each other.
 - **Metrics stay private.** The api serves them on `127.0.0.1`, where only the collector in the same task can read them. It sends two of them to CloudWatch, for the alarms on queue length and booking errors. Traces are not collected.

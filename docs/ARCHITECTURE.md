@@ -20,6 +20,7 @@ flowchart LR
     PG[(Postgres: seats, holds, bookings, payments)]
     R[(Redis: queue and rate limits)]
     S[Stripe sandbox, or fakepay in load tests]
+    M[Mailpit: local mail server]
 
     B --> LB
     LB --> A1
@@ -31,6 +32,7 @@ flowchart LR
     W --> PG
     W --> R
     W --> S
+    W -- emails --> M
     A1 --> S
     A2 --> S
     S -- webhooks --> LB
@@ -40,9 +42,10 @@ flowchart LR
 | Component | Job | If it disappears |
 | --- | --- | --- |
 | `api` | HTTP endpoints, admission token checks, seat map stream. Keeps no state that matters. | The load balancer uses the other instance |
-| `worker` | Expires holds, admits people from the queue, processes webhooks, finishes payments, audits every hour | Work waits in Postgres. Another worker can run at any time. |
+| `worker` | Expires holds, admits people from the queue, processes webhooks, finishes payments, sends emails, audits every hour | Work waits in Postgres. Another worker can run at any time. |
 | Postgres | The only authority on seats and money | Sales stop. Nothing is oversold. |
 | Redis | Queue order, admission rate, rate limits | Nobody new is admitted. People already admitted keep buying. |
+| Mailpit | Catches the emails and shows them at localhost:8025 | Emails wait in Postgres. Nobody new can sign in. |
 | `fakepay` | A small server that speaks the part of Stripe's API we use, for tests | Not used with real Stripe |
 
 `api` and `worker` are the same binary started with a different command. That means one image to build, and they can be scaled and killed separately.
@@ -113,9 +116,9 @@ Protection is layered, cheapest first:
 | Pool, per process | Connections | Used by |
 | --- | --- | --- |
 | booking (api) | 20 | holds and checkout |
-| read (api) | 4 | events, seat map and its live changes, bookings, admin, webhook inbox |
+| read (api) | 4 | sign-in, events, seat map and its live changes, bookings, admin, webhook inbox |
 | monitor (api) | 1 | metrics, only with `METRICS_ADDR` |
-| worker | 8 | sweeper, payments, webhooks |
+| worker | 8 | sweeper, payments, webhooks, emails |
 
 Two api instances and one worker use at most 58 connections. Postgres allows 100 by default, and the AWS setup sets the same.
 
@@ -124,6 +127,7 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 | Counted per | Requests per minute | At once |
 | --- | --- | --- |
 | Address, for everything under `/api` | 1,200 | 600 |
+| Address, for asking for a sign-in code | 60 | 30 |
 | Address, for signing in | 60 | 30 |
 | Address, for signing in as admin | 10 | 10 |
 | Account, for everything after signing in | 120 | 60 |
@@ -131,6 +135,7 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 - The limits per address are generous, because an office or a phone network can share one. `IP_LIMIT_PER_MINUTE` and `SIGN_IN_LIMIT_PER_MINUTE` change them. An IPv6 address counts as its /64 network, because one customer has all of it.
 - The limit per account is twice what the page asks while it waits for a payment, so two open tabs are fine.
 - Redis holds the counts, so all api instances share them. If Redis doesn't answer within 100 ms, each instance counts in its own memory and tries Redis again once a second. With two instances, someone can then send up to twice as much.
+- At most 5 sign-in codes an hour go to one email address. Postgres counts these, so they hold without Redis too.
 - Stripe's webhooks and the health checks are not limited.
 
 **The limit on requests in progress** is per api instance: 40 run, twice the size of the booking pool, and 40 more wait for up to a second. Everyone else gets 429 at once. Checkout has its own 40, because it waits for Stripe, and a slow Stripe must not stop people from holding seats.
@@ -152,6 +157,7 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 
 ## Security basics
 
+- Shoppers sign in with a 6-digit code by email. It works once, for 10 minutes and 5 attempts, and only its hash is kept. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) has the details and the limits.
 - Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Only Docker Compose turns `Secure` off, because localhost has no HTTPS. Changing requests also go through Go's `http.CrossOriginProtection`.
 - Card details go from the browser to Stripe and never reach our server.
 - Webhook signatures are checked against the raw body. Requests larger than 64 KB are rejected.

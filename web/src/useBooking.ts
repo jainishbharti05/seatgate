@@ -221,13 +221,13 @@ export function useBooking(eventId: string) {
     location.replace(waitingPath(eventId));
   }
 
-  /** Holds the selected seats, after signing in if an email is given. */
-  async function holdSeats(email?: string) {
+  /** Holds the selected seats, for someone who is signed in or has just done so. */
+  async function holdSeats(justSignedIn?: User) {
+    if (justSignedIn) setUser(justSignedIn);
     setBusy(true);
     setNotice(undefined);
     let seatIds: number[] = [];
     try {
-      if (email !== undefined) setUser(await api.signIn(email));
       for (let firstTry = true; ; firstTry = false) {
         const token = await enter(eventId);
         if (token === undefined) return waitInLine();

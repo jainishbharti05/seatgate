@@ -20,7 +20,7 @@ Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds a
 | Held seat shown to others, p95 | 300 ms | 239 ms |
 | Slowest expired hold ended after | 997 ms | 996 ms |
 
-One run each on 2026-12-28, commit 4896f59. Latency differs a lot between runs without the waiting room: a second one gave 24 ms for the p95 of a hold, and one on GitHub 68 ms. A Linux machine with 4 CPUs and 16 GB ran everything, including k6, so the latencies are higher than they would be with k6 elsewhere. All shoppers share one address, so the rate limits per address are raised for these runs. `make load-spike SHOPPERS=2000` and `make load-sale SHOPPERS=2000` repeat them, and [LOAD_TESTS.md](docs/LOAD_TESTS.md) has every other run.
+One run each on 2026-12-28, commit 4896f59. Latency differs a lot between runs without the waiting room: a second one gave 24 ms for the p95 of a hold, and one on GitHub 68 ms. A Linux machine with 4 CPUs and 16 GB ran everything, including k6, so the latencies are higher than they would be with k6 elsewhere. All shoppers share one address, so the rate limits per address are raised for these runs, and they sign in without a code. `make load-spike SHOPPERS=2000` and `make load-sale SHOPPERS=2000` repeat them, and [LOAD_TESTS.md](docs/LOAD_TESTS.md) has every other run.
 
 The load test doesn't ask the database whether it worked. Each shopper writes down what the site told them, and a separate program compares those notes with Postgres and with the money at the payment provider.
 
@@ -50,6 +50,7 @@ flowchart LR
     PG[(Postgres: seats, holds, bookings, payments)]
     R[(Redis: queue and rate limits)]
     S[Stripe sandbox, or fakepay in load tests]
+    M[Mailpit: local mail server]
 
     B --> LB
     LB --> A1
@@ -61,6 +62,7 @@ flowchart LR
     W --> PG
     W --> R
     W --> S
+    W -- emails --> M
     A1 --> S
     A2 --> S
     S -- webhooks --> LB
@@ -74,7 +76,7 @@ flowchart LR
 
 Redis only keeps the line and counts requests. If it is gone, nobody new gets in, but people who are in can still buy.
 
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 14 [decision records](docs/adr/README.md) say what else was considered.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 16 [decision records](docs/adr/README.md) say what else was considered.
 
 ## Run it
 
@@ -86,7 +88,7 @@ cd seatgate
 make up seed
 ```
 
-`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email. Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat go dark.
+`make seed` adds invented films, concerts and other shows in three cities. Run it again on another day to fill the days that follow. Open <http://localhost:8080>, choose a city, a show and a time, or go straight to the [demo event with 500 seats](http://localhost:8080/events/00000000-0000-4000-8000-000000000001). Choose a seat and enter any email address, even an invented one. No real email is sent: the 6-digit code for signing in arrives in the [local mailbox](http://localhost:8025). Payments go to `fakepay`, a small stand-in for Stripe, so you need no account and no card. Open the page in a second browser too and watch the seat go dark.
 
 - **Admin page:** <http://localhost:8080/admin>, name `admin`, password `seatgate`. It creates events, sets the rate of the waiting room and shows the queue and the sales. The password is public because everything here is reachable only from your own machine.
 - **Dashboard, alerts and traces:** `make up OBSERVE=1` adds [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090/alerts) and [Jaeger](http://localhost:16686).
@@ -136,8 +138,8 @@ The load tests use a database of their own, and `make up` brings yours back. The
 
 ## Limits
 
-- **Anyone can sign in as anyone.** Sign-in asks for an email and nothing else. That is enough for a demo with test payments and [nothing more](docs/adr/0014-email-only-sign-in.md).
-- **It doesn't stop a determined bot.** One account has one place in line, but accounts are free, so 100 accounts get 100 places. The limits per address only slow that down.
+- **Emails stay on your machine.** The codes for signing in go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service with a password and a domain, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
+- **It doesn't stop a determined bot.** One account has one place in line, but every email address makes an account, so 100 addresses get 100 places. The limits per address only slow that down.
 - **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
 - **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
 - **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.

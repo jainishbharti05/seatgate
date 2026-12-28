@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
-import { serverNow, type Checkout, type Event, type Hold, type Section } from "./api";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { serverNow, type Checkout, type Event, type Hold, type Section, type User } from "./api";
 import { Artwork } from "./artwork";
 import { Bar } from "./Bar";
 import { count, countdown, dayAndTime, money } from "./format";
 import { isOnSale } from "./listing";
 import { SeatMap } from "./SeatMap";
+import { SignInForm } from "./SignInForm";
 import { TmdbCredit } from "./TmdbCredit";
 import { useBooking } from "./useBooking";
 
@@ -180,15 +181,9 @@ function ChosenSeats({ sections, selected, event, signedIn, busy, onHold }: {
   event: Event;
   signedIn: boolean;
   busy: boolean;
-  onHold: (email?: string) => void;
+  onHold: (justSignedIn?: User) => void;
 }) {
-  const [email, setEmail] = useState("");
   const total = findSeats(sections, selected).reduce((sum, seat) => sum + seat.priceCents, 0);
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    onHold(signedIn ? undefined : email);
-  }
 
   if (selected.size === 0) {
     return (
@@ -202,29 +197,25 @@ function ChosenSeats({ sections, selected, event, signedIn, busy, onHold }: {
       </>
     );
   }
+  const holdThem = `Hold ${count(selected.size, "seat")}`;
   return (
-    <form onSubmit={submit}>
+    <>
       <h2>{count(selected.size, "seat")} chosen</h2>
       <SeatList sections={sections} seatIds={selected} totalCents={total} />
       {selected.size === event.max_seats_per_hold && <p>That is the most one person can hold.</p>}
-      {!signedIn && (
-        <label className="field">
-          Your email
-          <input
-            type="email"
-            name="email"
-            autoComplete="email"
-            required
-            maxLength={254}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
+      {signedIn ? (
+        <button type="button" className="action" disabled={busy} onClick={() => onHold()}>
+          {busy ? "Holding…" : holdThem}
+        </button>
+      ) : (
+        <SignInForm
+          why="We send you a 6-digit code. Your seats are held once you enter it."
+          action={holdThem}
+          busy={busy}
+          onSignedIn={onHold}
+        />
       )}
-      <button type="submit" className="action" disabled={busy}>
-        {busy ? "Holding…" : `Hold ${count(selected.size, "seat")}`}
-      </button>
-    </form>
+    </>
   );
 }
 

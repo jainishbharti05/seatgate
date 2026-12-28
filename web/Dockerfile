@@ -6,6 +6,8 @@ RUN npm ci
 COPY . .
 # Public by design. Empty means payments go to fakepay.
 ARG VITE_STRIPE_PUBLISHABLE_KEY=
+# Where the local mail server shows its emails. Empty means there is none.
+ARG VITE_MAILBOX_URL=
 RUN npm run build
 
 # deploy/compose.yaml mounts the nginx configuration.

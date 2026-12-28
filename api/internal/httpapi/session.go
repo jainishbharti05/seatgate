@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"uuid"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
@@ -35,21 +36,61 @@ func userID(r *http.Request) uuid.UUID {
 	return r.Context().Value(userIDKey{}).(uuid.UUID)
 }
 
-func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
+// requestCode answers the same whether or not the address has an account.
+func (s *server) requestCode(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		ID    string `json:"id"`
 		Email string `json:"email"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	user, err := s.Auth.SignIn(r.Context(), body.Email)
+	id, err := uuid.Parse(body.ID)
+	if err != nil {
+		s.writeError(w, r, errInvalidCodeID)
+		return
+	}
+	if err := s.Auth.RequestCode(r.Context(), id, body.Email); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+var sixDigits = regexp.MustCompile(`^[0-9]{6}$`)
+
+func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID    string `json:"id"`
+		Code  string `json:"code"`
+		Email string `json:"email"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	user, err := s.signIn(r.Context(), body.ID, body.Code, body.Email)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
 	s.setSessionCookie(w, s.Auth.NewSession(user.ID), int(auth.SessionLifetime.Seconds()))
 	s.writeJSON(w, r, http.StatusOK, user)
+}
+
+func (s *server) signIn(ctx context.Context, id, code, email string) (auth.User, error) {
+	if s.SkipSignInCode && email != "" {
+		return s.Auth.SignInWithoutCode(ctx, email)
+	}
+	codeID, err := uuid.Parse(id)
+	if err != nil {
+		return auth.User{}, errInvalidCodeID
+	}
+	if !sixDigits.MatchString(code) { // a typo of this kind doesn't cost an attempt
+		return auth.User{}, invalidRequest("The code has 6 digits.")
+	}
+	return s.Auth.SignInWithCode(ctx, codeID, code)
 }
 
 func (s *server) getSession(w http.ResponseWriter, r *http.Request) {

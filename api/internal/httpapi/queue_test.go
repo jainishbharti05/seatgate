@@ -24,7 +24,7 @@ import (
 func queueing(t *testing.T, pool *pgxpool.Pool, rdb *redis.Client) *client {
 	logger := slog.New(slog.DiscardHandler)
 	c := &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
-		Logger: logger, Holds: hold.NewService(pool), Auth: auth.NewService(pool, []byte("a key that only this test file uses")),
+		Logger: logger, Holds: hold.NewService(pool), Auth: auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
 		Queue: waitroom.NewRoom(rdb, pool, tokens, logger), Admissions: tokens,
 	})}
 	require.Equal(t, http.StatusOK, c.do("POST", "/api/session", `{"email":"`+uuid.New().String()+`@example.com"}`).Code)

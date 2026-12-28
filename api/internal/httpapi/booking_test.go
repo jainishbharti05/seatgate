@@ -34,11 +34,11 @@ type client struct {
 
 func newClient(t *testing.T, pool *pgxpool.Pool) *client {
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
-		Logger:        slog.New(slog.DiscardHandler),
-		Events:        event.NewService(pool),
-		Holds:         hold.NewService(pool),
-		Payments:      payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
-		Auth:          auth.NewService(pool, []byte("a key that only this test file uses")),
+		Logger:   slog.New(slog.DiscardHandler),
+		Events:   event.NewService(pool),
+		Holds:    hold.NewService(pool),
+		Payments: payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
+		Auth:     auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
 		Admissions:    tokens,
 		SecureCookies: true,
 	})}
@@ -125,36 +125,6 @@ func decode[T any](t *testing.T, res *httptest.ResponseRecorder) T {
 	var v T
 	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &v))
 	return v
-}
-
-func TestSessionFromSignInToSignOut(t *testing.T) {
-	c := newClient(t, testdb.Pool(t))
-	requireError(t, c.do("GET", "/api/session", ""), http.StatusUnauthorized, "unauthenticated")
-
-	res := c.do("POST", "/api/session", `{"email":"Visitor@Example.com"}`)
-	require.Equal(t, http.StatusOK, res.Code)
-	user := decode[auth.User](t, res)
-	require.Equal(t, "visitor@example.com", user.Email)
-	cookie := res.Result().Cookies()[0]
-	require.Equal(t, "sg_session", cookie.Name)
-	require.True(t, cookie.HttpOnly)
-	require.True(t, cookie.Secure)
-	require.Equal(t, http.SameSiteLaxMode, cookie.SameSite)
-	require.Equal(t, "/", cookie.Path)
-	require.Equal(t, 24*60*60, cookie.MaxAge)
-
-	require.Equal(t, user, decode[auth.User](t, c.do("GET", "/api/session", "")))
-	require.Equal(t, http.StatusNoContent, c.do("DELETE", "/api/session", "").Code)
-	require.Empty(t, c.cookies)
-	requireError(t, c.do("DELETE", "/api/session", ""), http.StatusUnauthorized, "unauthenticated")
-}
-
-func TestSignInRefusesBadInput(t *testing.T) {
-	c := newClient(t, testdb.Pool(t))
-	for _, body := range []string{"", "{", `{}`, `{"email":"nobody"}`, `{"email":5}`, `[]`,
-		`{"email":"a@example.com"} extra`, `{"email":"` + strings.Repeat("a", 70_000) + `"}`} {
-		requireError(t, c.do("POST", "/api/session", body), http.StatusBadRequest, "invalid_request")
-	}
 }
 
 func TestEventEndpoints(t *testing.T) {

@@ -54,6 +54,10 @@ func (s *server) limitSignIn(next http.Handler) http.Handler {
 	return s.limitRate(next, s.Limits.SignIn, func(r *http.Request) string { return "sign-in:" + clientAddress(r) })
 }
 
+func (s *server) limitCodes(next http.Handler) http.Handler {
+	return s.limitRate(next, s.Limits.SignIn, func(r *http.Request) string { return "sign-in-code:" + clientAddress(r) })
+}
+
 func (s *server) limitAdminSignIn(next http.Handler) http.Handler {
 	return s.limitRate(next, s.Limits.AdminSignIn, func(r *http.Request) string { return "admin-sign-in:" + clientAddress(r) })
 }

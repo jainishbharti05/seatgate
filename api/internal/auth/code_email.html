@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>Your SeatGate code</title>
+<style>
+  :root { color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    .page { background: #17161a !important; color: #f2f0f4 !important; }
+    .paper { background: #2c2a31 !important; }
+    .tear { border-color: #17161a !important; }
+  }
+</style>
+</head>
+<body class="page" style="margin:0;background:#ffffff;color:#17161a">
+<div class="page" style="max-width:480px;margin:0 auto;padding:32px 20px;background:#ffffff;color:#17161a;font:16px/1.45 'Familjen Grotesk',system-ui,-apple-system,'Segoe UI',Arial,sans-serif">
+  <p style="margin:0 0 24px;font-size:20px;font-weight:700">SeatGate</p>
+  <div class="paper" style="background:#e9e7ec;border-radius:3px">
+    <div style="padding:26px 28px 24px">
+      <p style="margin:0 0 6px">Your code for signing in</p>
+      <p style="margin:0;font-size:44px;line-height:1.1;font-weight:700;letter-spacing:6px">{{.Code}}</p>
+    </div>
+    <div class="tear" style="padding:18px 28px 22px;border-top:2px dashed #ffffff">
+      <p style="margin:0">It works once, within {{.Minutes}} minutes, and only on the page where you asked for it.</p>
+    </div>
+  </div>
+  <p style="margin:24px 0 0">If you didn't ask for a code, ignore this email. Nobody can sign in without it.</p>
+</div>
+</body>
+</html>
