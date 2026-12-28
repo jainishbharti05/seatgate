@@ -10,7 +10,9 @@ export function drawSeat(g: CanvasRenderingContext2D, colour: string, x: number,
 
 /** Gives a canvas as many pixels as it takes on the screen. From then on, one unit is one CSS pixel. */
 export function fitCanvas(canvas: HTMLCanvasElement, width: number, height: number): CanvasRenderingContext2D {
-  const density = Math.min(2, devicePixelRatio || 1);
+  // Never below 1, which a page has when it is zoomed out. The canvas would then
+  // be larger than its width and height in pixels, and clearing it would miss a part.
+  const density = Math.min(2, Math.max(1, devicePixelRatio || 1));
   canvas.width = Math.round(width * density);
   canvas.height = Math.round(height * density);
   const g = canvas.getContext("2d")!;

@@ -2,7 +2,8 @@
 .plan {
   --gap: clamp(3px, 0.6cqi, 7px);
   /* As large as the longest row allows, and still easy to hit with a finger. */
-  --size: clamp(29px, calc((100cqi - 64px) / var(--row) - var(--gap)), 38px);
+  --smallest: 29px;
+  --size: clamp(var(--smallest), calc((100cqi - 64px) / var(--row) - var(--gap)), 38px);
   display: grid;
   gap: 30px;
   justify-items: center;
@@ -59,6 +60,10 @@
 .legend [data-look="selected"] { background: var(--ink); }
 .legend [data-look="taken"] { background: var(--empty); scale: 0.72; }
 
+/* A mouse hits smaller seats, so a small window shows whole rows. */
+@media (hover: hover) and (pointer: fine) {
+  .plan { --smallest: 20px; }
+}
 @media (max-width: 1000px) {
   .seat { scroll-margin-block: 80px 55vh; } /* the panel covers the lower part */
 }
