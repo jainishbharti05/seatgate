@@ -17,7 +17,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-cancel test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-cancel load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint lint-web audit generate scan hooks
+.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-cancel test-waitroom test-payments test-crash test-stripe web test-web test-browser test-alerts check-alert load-spike load-sale load-cancel load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint lint-web audit generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -94,6 +94,9 @@ web/node_modules: web/package-lock.json
 
 web: web/node_modules ## Run the web app on localhost:5173 and reload it on changes (needs Node and `make up`)
 	cd web && npm run dev
+
+test-web: web/node_modules ## Test the parts of the web app that need no browser (needs Node)
+	cd web && npm test
 
 test-browser: web/node_modules ## Hold and buy seats in real browsers (needs Node and `make up`)
 	@test -n "$$CHROMIUM_PATH" || (cd web && npx playwright install chromium)

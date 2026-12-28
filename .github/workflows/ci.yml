@@ -44,7 +44,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: make lint-web
+      - run: make lint-web test-web
       - run: make up seed
       - run: make check-seats
       - run: make test-browser

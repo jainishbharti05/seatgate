@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ListedShowtime, ListedTitle } from "../src/api";
+import type { ListedShowtime, ListedTitle } from "../src/api/types";
 
 // The list is made up here, so that the filters have something certain to find.
 // Everything is in the time of India, like the browser.

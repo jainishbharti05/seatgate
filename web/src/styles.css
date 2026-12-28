@@ -128,8 +128,8 @@ a.link { display: inline-flex; align-items: center; }
   forced-color-adjust: none; /* high contrast mode would paint over the icons */
   transition: background-color 0.2s, transform 0.35s var(--settle);
 }
-.theme-switch::before { background: light-dark(var(--ink), transparent); mask: url("./moon.svg"); }
-.theme-switch::after { background: light-dark(transparent, var(--ink)); mask: url("./sun.svg"); }
+.theme-switch::before { background: light-dark(var(--ink), transparent); mask: url("./theme/moon.svg"); }
+.theme-switch::after { background: light-dark(transparent, var(--ink)); mask: url("./theme/sun.svg"); }
 .theme-switch:hover::before { transform: rotate(-15deg); }
 .theme-switch:hover::after { transform: rotate(45deg); }
 @media (forced-colors: active) {

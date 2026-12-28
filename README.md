@@ -141,6 +141,7 @@ These need Docker, and anything else the last column names.
 | `make test-cancel` | Someone cancels while a gate scans the tickets: they get in or get the money back, never both | Go |
 | `make test-gate` | 50 scans of one ticket at the same moment let in one person. The same test must catch a version that is broken on purpose. | Go |
 | `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
+| `make test-web` | Prices, times, names of seats and addresses of pages in the web app | Node |
 | `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | 5 minutes, Node, and `make up` first |
 | `make up OBSERVE=1 check-alert` | An alert fires when the worker stops while people wait | 2 to 5 minutes |
 | `make test-stripe` | `fakepay` gives the same answers as the Stripe sandbox | Go and the keys in `.env` |

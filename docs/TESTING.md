@@ -68,6 +68,8 @@ Test 10 also runs against a version of canceling that looks at the status withou
 
 **HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 
+**Web, without a browser:** `make test-web` checks the small functions about money, text, time and addresses in a second.
+
 **Browser:** `make test-browser` runs Playwright against the system that `make up` started, once at desktop and once at phone width. Only the admin tests skip the phone. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Someone buys two seats, closes the browser, signs in again and finds both tickets, and the test reads the QR codes from pictures of the screen, in light and dark mode. Someone else who opens the link in the email doesn't see them. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
 
 **Admin:** `make test-browser` also creates an event in the admin page, puts 500 people in line and raises the rate. The line must shrink visibly faster within 5 seconds. Another test loses the answer to creating an event and expects one event.
