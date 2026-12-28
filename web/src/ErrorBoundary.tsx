@@ -17,13 +17,18 @@ export class ErrorBoundary extends Component<{ fallback: ReactNode; children: Re
   }
 }
 
-/** For the whole page. */
+/** For the whole page. It uses none of our other components, because one of them could be the broken one. */
 export function BrokenPage() {
   return (
-    <main className="page" role="alert">
-      <h1>This page stopped working</h1>
-      <p className="lead">Reload it to go on. Seats that you hold stay yours until their time runs out.</p>
-      <button type="button" className="action" onClick={() => location.reload()}>Reload the page</button>
-    </main>
+    <>
+      <header className="bar"><a className="wordmark" href="/">SeatGate</a></header>
+      <main className="page" role="alert">
+        <h1>This page stopped working</h1>
+        <p className="lead">
+          Seats that you hold stay yours until their time runs out.{" "}
+          <button type="button" className="link" onClick={() => location.reload()}>Reload the page</button>
+        </p>
+      </main>
+    </>
   );
 }
