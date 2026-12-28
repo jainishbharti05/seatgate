@@ -171,6 +171,26 @@ func TestHoldFromCreateToRelease(t *testing.T) {
 	require.Equal(t, http.StatusCreated, other.createHold(eventID, "third-click", seatsBody(seats[0])).Code)
 }
 
+func TestTheAnswerToTooManySeatsInTotalSaysHowManyAreLeft(t *testing.T) {
+	pool := testdb.Pool(t)
+	c := signedIn(t, pool)
+	var user struct{ ID uuid.UUID }
+	require.NoError(t, json.Unmarshal(c.do("GET", "/api/session", "").Body.Bytes(), &user))
+	eventID, seats := testdb.NewEvent(t, pool, 300, 600, 12)
+	testdb.SellSeats(t, pool, eventID, user.ID, seats[:8])
+
+	res := c.createHold(eventID, "limit-key", seatsBody(seats[8:11]...))
+	requireError(t, res, http.StatusUnprocessableEntity, "seat_limit")
+	var body struct {
+		Error struct{ Details map[string]int }
+	}
+	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
+	require.Equal(t, map[string]int{"limit": 10, "booked": 8}, body.Error.Details)
+
+	// A refusal isn't stored, so the same key can be used for fewer seats.
+	require.Equal(t, http.StatusCreated, c.createHold(eventID, "limit-key", seatsBody(seats[8:10]...)).Code)
+}
+
 func TestHoldRefusals(t *testing.T) {
 	pool := testdb.Pool(t)
 	eventID, seats := newEvent(t, pool)

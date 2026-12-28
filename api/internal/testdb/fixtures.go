@@ -59,22 +59,30 @@ func NewUsers(t *testing.T, pool *pgxpool.Pool, count int) []uuid.UUID {
 // returns the id of its ticket.
 func SellSeat(t *testing.T, pool *pgxpool.Pool, eventID uuid.UUID, seatID int64) (ticketID int64) {
 	t.Helper()
+	return SellSeats(t, pool, eventID, NewUsers(t, pool, 1)[0], []int64{seatID})[0]
+}
+
+// SellSeats does the same for several seats and someone who already exists.
+func SellSeats(t *testing.T, pool *pgxpool.Pool, eventID, userID uuid.UUID, seatIDs []int64) (ticketIDs []int64) {
+	t.Helper()
 	// The rows refer to each other, but foreign keys are checked at the end of a
 	// statement, so one is enough.
-	return QueryOne[int64](t, pool, `
+	return QueryOne[[]int64](t, pool, `
 		WITH hold AS (
 			INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
 			VALUES ($1, $2, 'booked', $3, now()) RETURNING *
-		), claim AS (
-			INSERT INTO seat_claims (hold_id, seat_id) SELECT id, $4 FROM hold
+		), claims AS (
+			INSERT INTO seat_claims (hold_id, seat_id) SELECT id, unnest($4::bigint[]) FROM hold
 		), booking AS (
 			INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
 			SELECT id, event_id, user_id, 'confirmed', total_cents FROM hold RETURNING id
 		), sold AS (
-			INSERT INTO booking_seats (seat_id, booking_id) SELECT $4, id FROM booking
+			INSERT INTO booking_seats (seat_id, booking_id) SELECT unnest($4::bigint[]), id FROM booking
+		), printed AS (
+			INSERT INTO tickets (seat_id, booking_id) SELECT unnest($4::bigint[]), id FROM booking RETURNING id
 		)
-		INSERT INTO tickets (seat_id, booking_id) SELECT $4, id FROM booking RETURNING id`,
-		eventID, NewUsers(t, pool, 1)[0], SeatPrice, seatID)
+		SELECT array_agg(id) FROM printed`,
+		eventID, userID, SeatPrice*len(seatIDs), seatIDs)
 }
 
 // RequireCleanAudits runs the queries that must never return a row.

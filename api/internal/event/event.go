@@ -36,6 +36,7 @@ type Event struct {
 	Currency        string    `json:"currency"`
 	AdmitPerMinute  int32     `json:"admit_per_minute"`
 	MaxSeatsPerHold int32     `json:"max_seats_per_hold"`
+	MaxSeatsPerUser int32     `json:"max_seats_per_user"` // in all of their bookings together
 }
 
 // SeatMap is the SeatMap schema in docs/openapi.yaml.
@@ -117,6 +118,7 @@ func FromRow(row store.GetEventRow) Event {
 		Currency:        e.Currency,
 		AdmitPerMinute:  e.AdmitPerMinute,
 		MaxSeatsPerHold: e.MaxSeatsPerHold,
+		MaxSeatsPerUser: e.MaxSeatsPerUser,
 	}
 }
 

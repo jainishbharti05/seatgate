@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { Seat, Section } from "./api";
 import { money } from "./format";
 
@@ -10,16 +10,27 @@ type Props = {
   mine: ReadonlySet<number>;
   /** False while the visitor can't change the choice. */
   canChoose: boolean;
+  /** Changes when we have chosen seats for the visitor, who then has to see where they are. */
+  found: object | undefined;
   onToggle: (seatId: number) => void;
 };
 
-export const SeatMap = memo(function SeatMap({ sections, selected, mine, canChoose, onToggle }: Props) {
+export const SeatMap = memo(function SeatMap({ sections, selected, mine, canChoose, found, onToggle }: Props) {
   // On a narrow screen the hall scrolls sideways. Start in the middle.
   const hall = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = hall.current!;
     el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
   }, []);
+  useEffect(() => {
+    if (!found) return;
+    const seats = hall.current!.querySelectorAll(".seat-selected");
+    seats[Math.floor(seats.length / 2)]?.scrollIntoView({
+      block: "nearest",
+      inline: "center",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [found]);
 
   return (
     <div className="hall" ref={hall}>

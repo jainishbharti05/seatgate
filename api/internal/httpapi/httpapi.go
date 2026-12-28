@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 	"uuid"
 
@@ -36,6 +37,7 @@ type Events interface {
 	List(ctx context.Context) ([]event.Event, error)
 	Get(ctx context.Context, eventID uuid.UUID) (event.Event, error)
 	SeatMap(ctx context.Context, eventID uuid.UUID) (event.SeatMap, error)
+	SeatsTogether(ctx context.Context, eventID uuid.UUID, count int, sectionID int64) ([][]int64, error)
 	Create(ctx context.Context, n event.New) (e event.Event, created bool, err error)
 	SetRate(ctx context.Context, eventID uuid.UUID, perMinute int32) (event.Event, error)
 	Sales(ctx context.Context, eventID uuid.UUID) (event.Sales, error)
@@ -170,6 +172,7 @@ func New(deps Deps) http.Handler {
 		r.Get("/events", s.listEvents)
 		r.Get("/events/{event_id}", s.getEvent)
 		r.Get("/events/{event_id}/seats", s.getSeats)
+		r.Get("/events/{event_id}/seats/together", s.suggestSeats)
 		r.With(s.limitCodes).Post("/session/code", s.requestCode)
 		r.With(s.limitSignIn).Post("/session", s.createSession)
 
@@ -312,4 +315,34 @@ func (s *server) getSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, r, http.StatusOK, seatMap)
+}
+
+// maxTogether is the most seats that any event allows in one hold, by a check in
+// the database.
+const maxTogether = 10
+
+func (s *server) suggestSeats(w http.ResponseWriter, r *http.Request) {
+	eventID, err := pathID(r, "event_id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	count, err := strconv.Atoi(r.URL.Query().Get("count"))
+	if err != nil || count < 1 || count > maxTogether {
+		s.writeError(w, r, invalidRequest("The number of seats must be from 1 to 10."))
+		return
+	}
+	var sectionID int64 // 0 means anywhere
+	if text := r.URL.Query().Get("section_id"); text != "" {
+		if sectionID, err = strconv.ParseInt(text, 10, 64); err != nil || sectionID < 1 {
+			s.writeError(w, r, invalidRequest("The section must be the id of one."))
+			return
+		}
+	}
+	groups, err := s.Events.SeatsTogether(r.Context(), eventID, count, sectionID)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"groups": groups})
 }

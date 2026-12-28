@@ -23,7 +23,7 @@ test("a wrong code is refused, and then the right one holds the seat", async ({ 
   await codeField(page).fill(`${code.slice(0, 3)} ${code.slice(3)}`); // as some people paste it
   await hold(page).click();
   await expect(held(page)).toBeVisible();
-  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText(email);
 });
 
 test("an old code is refused, and a new one works", async ({ page }) => {

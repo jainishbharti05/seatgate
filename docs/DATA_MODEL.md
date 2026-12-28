@@ -78,6 +78,7 @@ CREATE TABLE events (
     hold_seconds        integer NOT NULL DEFAULT 300 CHECK (hold_seconds > 0),
     payment_seconds     integer NOT NULL DEFAULT 600 CHECK (payment_seconds > 0),
     max_seats_per_hold  integer NOT NULL DEFAULT 6 CHECK (max_seats_per_hold BETWEEN 1 AND 10),
+    max_seats_per_user  integer NOT NULL DEFAULT 10 CHECK (max_seats_per_user >= max_seats_per_hold),
     created_at          timestamptz NOT NULL DEFAULT now(),
     CHECK (lobby_opens_at <= sale_starts_at AND sale_starts_at < starts_at)
 );
@@ -293,6 +294,16 @@ INSERT INTO holds (event_id, user_id, total_cents, expires_at)
 VALUES (@event_id, @user_id, @total_cents, now() + make_interval(secs => @hold_seconds::int))
 ON CONFLICT (event_id, user_id) WHERE status IN ('active', 'paying') DO NOTHING
 RETURNING id, expires_at;
+```
+
+**Then count what this user has bought.** If that and the new seats are more than the event's `max_seats_per_user`, roll back and answer 422. This has to come after step 5. While our new hold is open, this user can have no other one. A payment that is just turning their hold before into a booking still occupies the unique index, so step 5 waits for it, and this statement then sees its booking. [ADR 0019](adr/0019-a-limit-per-person.md) says why counting first is not enough.
+
+```sql
+-- name: CountBookedSeats :one
+SELECT count(*)
+FROM bookings b JOIN booking_seats bs ON bs.booking_id = b.id
+WHERE b.user_id = @user_id AND b.event_id = @event_id
+  AND b.status IN ('pending_capture', 'confirmed');
 ```
 
 **Step 6. Claim the seats.** If fewer rows are inserted than seats requested, roll back everything and answer 409. This gives all or nothing.

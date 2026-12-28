@@ -68,6 +68,8 @@ export type Event = {
   /** How many people the waiting room lets in. */
   admit_per_minute: number;
   max_seats_per_hold: number;
+  /** What one person can have in all of their orders together. */
+  max_seats_per_user: number;
 };
 
 export type Seat = { id: number; number: number; state: "available" | "held" | "sold" };
@@ -169,7 +171,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly details: { hold_id?: string } = {},
+    readonly details: { hold_id?: string; limit?: number; booked?: number } = {},
     /** How long the server wants us to wait before we ask again. */
     readonly retryAfterMs?: number,
   ) {
@@ -273,6 +275,10 @@ export const api = {
   listEvents: () => request<{ events: Event[] }>("GET", "/events").then((r) => r.events),
   getEvent: (eventId: string) => request<Event>("GET", `/events/${id(eventId)}`),
   getSeats: (eventId: string) => request<SeatMap>("GET", `/events/${id(eventId)}/seats`),
+  /** A few good groups of free seats side by side, in random order. */
+  suggestSeats: (eventId: string, count: number, sectionId?: number) =>
+    request<{ groups: number[][] }>("GET", `/events/${id(eventId)}/seats/together?count=${count}${sectionId ? `&section_id=${sectionId}` : ""}`)
+      .then((r) => r.groups),
   joinQueue: (eventId: string) => request<QueueStatus>("POST", `/events/${id(eventId)}/queue`),
   pollQueue: (eventId: string, ticket: string) =>
     request<QueueStatus>("GET", `/events/${id(eventId)}/queue`, undefined, { "X-Queue-Ticket": ticket }),

@@ -95,7 +95,7 @@ test("a hold survives a reload, and releasing it frees the seats for others", as
   const [first, second] = await Promise.all([open(browser, eventId), open(browser, eventId)]);
   await holdSeats(first, 1, 2);
   await expect(first.getByRole("heading", { name: "2 seats held for you" })).toBeVisible();
-  await expect(first.getByText("$100.00")).toBeVisible();
+  await expect(first.getByRole("region", { name: "Your order" })).toContainText("Total$100.00");
 
   await first.reload();
   await expect(heldByMe(first, 2)).toBeVisible();
@@ -124,6 +124,20 @@ test("a lost answer doesn't cost the visitor their seats", async ({ browser }) =
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
+});
+
+test("seats that show as held before the answer arrives are not called taken", async ({ browser }) => {
+  const eventId = newEvent(300);
+  const [page, other] = await Promise.all([open(browser, eventId), open(browser, eventId)]);
+  await page.route("**/holds", async (route) => {
+    const answer = await route.fetch();
+    await expect(taken(other, 3)).toBeVisible(); // the live map is faster than the answer
+    await page.waitForTimeout(500);
+    await route.fulfill({ response: answer });
+  });
+  await holdSeats(page, 3);
+  await expect(heldByMe(page, 3)).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("");
 });
 
 test("a second tab shows the same hold", async ({ browser }) => {

@@ -1,13 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { serverNow, type Checkout, type Event, type Hold, type Section, type User } from "./api";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { serverNow, type Checkout, type Event, type Hold, type Section } from "./api";
 import { Artwork } from "./artwork";
 import { Bar } from "./Bar";
-import { count, countdown, dayAndTime, money } from "./format";
+import { count, countdown, dayAndTime, money, price, seatNumbers } from "./format";
 import { isOnSale } from "./listing";
 import { SeatMap } from "./SeatMap";
 import { SignInForm } from "./SignInForm";
 import { TmdbCredit } from "./TmdbCredit";
-import { useBooking } from "./useBooking";
+import { useBooking, type Wish } from "./useBooking";
 
 // Stripe's code is loaded only when someone pays. Without a key, as after
 // `make up`, a form for our own stand-in takes its place.
@@ -15,11 +15,13 @@ const CardForm = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY
   ? lazy(() => import("./StripeForm"))
   : lazy(() => import("./PracticeForm"));
 
+type Booking = ReturnType<typeof useBooking>;
+
 const NO_SEATS: ReadonlySet<number> = new Set();
 
 export function EventPage({ eventId }: { eventId: string }) {
   const booking = useBooking(eventId);
-  const { event, seatMap, loadError, user, selected, hold, notice, busy, toggle, holdSeats, signOut } = booking;
+  const { event, seatMap, loadError, user, selected, hold, notice, busy, toggle, signOut } = booking;
   const mine = useMemo(() => (hold ? new Set(hold.seat_ids) : NO_SEATS), [hold]);
 
   useEffect(() => {
@@ -59,12 +61,15 @@ export function EventPage({ eventId }: { eventId: string }) {
             selected={selected}
             mine={mine}
             canChoose={!hold && !busy}
+            found={booking.found}
             onToggle={toggle}
           />
-          <aside className="side" aria-label="Your seats">
+          <aside className={hold ? "side side-held" : "side"} aria-label="Your seats">
             {hold ? (
               <HeldSeats
                 hold={hold}
+                event={event}
+                email={user?.email}
                 checkout={booking.checkout}
                 sections={seatMap.sections}
                 busy={busy}
@@ -73,14 +78,7 @@ export function EventPage({ eventId }: { eventId: string }) {
                 onRelease={booking.release}
               />
             ) : (
-              <ChosenSeats
-                sections={seatMap.sections}
-                selected={selected}
-                event={event}
-                signedIn={user !== undefined}
-                busy={busy}
-                onHold={holdSeats}
-              />
+              <ChosenSeats booking={booking} event={event} sections={seatMap.sections} />
             )}
             <p className="notice" role="status">{notice}</p>
           </aside>
@@ -91,8 +89,10 @@ export function EventPage({ eventId }: { eventId: string }) {
   );
 }
 
-function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRelease }: {
+function HeldSeats({ hold, event, email, checkout, sections, busy, onPay, onAuthorized, onRelease }: {
   hold: Hold;
+  event: Event;
+  email: string | undefined;
   checkout: Checkout | undefined;
   sections: Section[];
   busy: boolean;
@@ -100,11 +100,32 @@ function HeldSeats({ hold, checkout, sections, busy, onPay, onAuthorized, onRele
   onAuthorized: () => void;
   onRelease: () => void;
 }) {
+  // On a phone this comes above the seat map, and the visitor may be further down.
+  const top = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // Newer browsers return a promise here, which React must not get as a cleanup.
+    top.current!.scrollIntoView({ block: "nearest" });
+  }, []);
+
   return (
     <>
-      <h2>{count(hold.seat_ids.length, "seat")} held for you</h2>
+      <h2 ref={top}>{count(hold.seat_ids.length, "seat")} held for you</h2>
       <Countdown until={hold.expires_at} />
-      <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+      <section aria-label="Your order">
+        <div className="summary">
+          <div>
+            <h3>{event.name}</h3>
+            <p>{event.venue}, {event.city}<br />{dayAndTime(event.starts_at, event.time_zone)}</p>
+          </div>
+          <div>
+            <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} />
+          </div>
+        </div>
+        <p className="terms">
+          No fees come on top. {email && <>The tickets go to <span className="sent-to">{email}</span>. </>}
+          Once paid, they can’t be cancelled or changed.
+        </p>
+      </section>
       {hold.status === "paying" && checkout ? (
         <Suspense fallback={<p>Loading the card form…</p>}>
           <CardForm clientSecret={checkout.client_secret} amountCents={checkout.amount_cents} onAuthorized={onAuthorized} />
@@ -138,7 +159,7 @@ function BookedTicket({ event, hold, sections, email, onBuyMore }: {
           <Artwork of={event} />
           <h2>{event.name}</h2>
           <p>{event.venue}, {event.city}<br />{dayAndTime(event.starts_at, event.time_zone)}</p>
-          <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} totalCents={hold.total_cents} />
+          <SeatList sections={sections} seatIds={new Set(hold.seat_ids)} />
         </div>
         <div className="ticket-end">
           {confirmed ? (
@@ -178,83 +199,158 @@ function Countdown({ until }: { until: string }) {
   );
 }
 
-function ChosenSeats({ sections, selected, event, signedIn, busy, onHold }: {
-  sections: Section[];
-  selected: ReadonlySet<number>;
-  event: Event;
-  signedIn: boolean;
-  busy: boolean;
-  onHold: (justSignedIn?: User) => void;
-}) {
-  const total = findSeats(sections, selected).reduce((sum, seat) => sum + seat.priceCents, 0);
+function ChosenSeats({ booking, event, sections }: { booking: Booking; event: Event; sections: Section[] }) {
+  const { selected, user, busy, booked, maxSeats, found } = booking;
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The button that found the seats is gone, so the focus goes to the result.
+  useEffect(() => {
+    if (found) heading.current!.focus({ preventScroll: true });
+  }, [found]);
 
-  if (selected.size === 0) {
-    return (
-      <>
-        <h2>Choose your seats</h2>
-        {isOnSale(event, serverNow()) ? (
-          <p>Pick up to {event.max_seats_per_hold} on the map. Dark seats are taken. Nobody else can take yours while you hold them.</p>
-        ) : (
-          <p>The sale opens {dayAndTime(event.sale_starts_at, event.time_zone)}. Until then you can look around.</p>
-        )}
-      </>
-    );
-  }
+  if (selected.size === 0) return <NothingChosen booking={booking} event={event} sections={sections} />;
+
   const holdThem = `Hold ${count(selected.size, "seat")}`;
   return (
     <>
-      <h2>{count(selected.size, "seat")} chosen</h2>
-      <SeatList sections={sections} seatIds={selected} totalCents={total} />
-      {selected.size === event.max_seats_per_hold && <p>That is the most one person can hold.</p>}
-      {signedIn ? (
-        <button type="button" className="action" disabled={busy} onClick={() => onHold()}>
-          {busy ? "Holding…" : holdThem}
+      <h2 ref={heading} tabIndex={-1}>{count(selected.size, "seat")} chosen</h2>
+      <SeatList sections={sections} seatIds={selected} />
+      <p className="choose-again">
+        {found && <button type="button" className="link" disabled={busy} onClick={() => booking.findSeats(found)}>Find others</button>}
+        <button type="button" className="link" disabled={busy} onClick={booking.startAgain}>Start again</button>
+      </p>
+      {selected.size >= maxSeats && (
+        <p className="at-most">
+          {maxSeats < event.max_seats_per_hold ? `With the ${booked} you have, that is the most for one person.` : "That is the most one person can hold."}
+        </p>
+      )}
+      {user ? (
+        <button type="button" className="action" disabled={busy} onClick={() => booking.holdSeats()}>
+          {busy ? "One moment…" : holdThem}
         </button>
       ) : (
         <SignInForm
           why="We send you a 6-digit code. Your seats are held once you enter it."
           action={holdThem}
           busy={busy}
-          onSignedIn={onHold}
+          onSignedIn={booking.holdSeats}
         />
       )}
     </>
   );
 }
 
-function SeatList({ sections, seatIds, totalCents }: {
+/** Becomes true by itself, for someone who has the page open when the sale starts. */
+function useOnSale(event: Event): boolean {
+  const [onSale, setOnSale] = useState(() => isOnSale(event, serverNow()));
+  useEffect(() => {
+    if (onSale) return;
+    const timer = setInterval(() => setOnSale(isOnSale(event, serverNow())), 1000);
+    return () => clearInterval(timer);
+  }, [event, onSale]);
+  return onSale;
+}
+
+function NothingChosen({ booking, event, sections }: { booking: Booking; event: Event; sections: Section[] }) {
+  const { booked, maxSeats } = booking;
+  const onSale = useOnSale(event);
+  if (booked > 0 && maxSeats === 0) {
+    return (
+      <>
+        <h2>You have {count(booked, "seat")} for this show</h2>
+        <p>That is the most one person can have.</p>
+        <a className="action spaced" href="/orders">Show your tickets</a>
+      </>
+    );
+  }
+  if (!onSale) {
+    return (
+      <>
+        <h2>Choose your seats</h2>
+        <p>The sale opens {dayAndTime(event.sale_starts_at, event.time_zone)}. Until then you can look around.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <h2>Choose your seats</h2>
+      <p>
+        {booked > 0
+          ? `You have ${count(booked, "seat")} for this show, so you can pick up to ${maxSeats} more on the map.`
+          : `Pick up to ${maxSeats} on the map. Dark seats are taken.`}
+      </p>
+      <SeatFinder sections={sections} most={maxSeats} busy={booking.busy} onFind={booking.findSeats} wish={booking.wish} onWish={booking.setWish} />
+    </>
+  );
+}
+
+/** Says how many seats, and gets them side by side. */
+function SeatFinder({ sections, most, busy, wish, onWish, onFind }: {
   sections: Section[];
-  seatIds: ReadonlySet<number>;
-  totalCents: number;
+  most: number;
+  busy: boolean;
+  wish: Wish;
+  onWish: (wish: Wish) => void;
+  onFind: (wish: Wish) => void;
 }) {
+  const seats = Math.min(wish.count, most);
+  return (
+    <form
+      className="finder"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onFind({ ...wish, count: seats });
+      }}
+    >
+      <fieldset>
+        <legend>Or let us find seats side by side</legend>
+        <div className="how-many">
+          {Array.from({ length: most }, (_, i) => i + 1).map((n) => (
+            <label key={n} className={n <= seats ? "punched" : undefined}>
+              <input type="radio" name="count" aria-label={count(n, "seat")} checked={n === seats} onChange={() => onWish({ ...wish, count: n })} />
+              <span>{n}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="finder-end">
+        {sections.length > 1 && (
+          <select aria-label="Where" value={wish.sectionId ?? ""} onChange={(e) => onWish({ ...wish, sectionId: Number(e.target.value) || undefined })}>
+            <option value="">Anywhere</option>
+            {sections.map((section) => (
+              <option key={section.id} value={section.id}>{section.name}, {price(section.price_cents)}</option>
+            ))}
+          </select>
+        )}
+        <button type="submit" className="action" disabled={busy}>{busy ? "Looking…" : `Find ${count(seats, "seat")}`}</button>
+      </div>
+    </form>
+  );
+}
+
+/** One line for all seats in a row, and the total. */
+function SeatList({ sections, seatIds }: { sections: Section[]; seatIds: ReadonlySet<number> }) {
+  const rows = sections.flatMap((section) =>
+    section.rows.flatMap((row) => {
+      const numbers = row.seats.filter((seat) => seatIds.has(seat.id)).map((seat) => seat.number);
+      return numbers.length > 0 ? [{ section, label: row.label, numbers }] : [];
+    }),
+  );
+  const total = rows.reduce((sum, { section, numbers }) => sum + numbers.length * section.price_cents, 0);
   return (
     <dl className="seat-list">
-      {findSeats(sections, seatIds).map((seat) => (
-        <div key={seat.id}>
-          <dt>{seat.section}, row {seat.row}, seat {seat.number}</dt>
-          <dd>{money(seat.priceCents)}</dd>
+      {rows.map(({ section, label, numbers }) => (
+        <div key={`${section.id} ${label}`}>
+          <dt>
+            Row {label}, {seatNumbers(numbers)}
+            <span>{section.name}, {numbers.length > 1 && `${numbers.length} × `}{money(section.price_cents)}</span>
+          </dt>
+          <dd>{money(numbers.length * section.price_cents)}</dd>
         </div>
       ))}
       <div className="total">
         <dt>Total</dt>
-        <dd>{money(totalCents)}</dd>
+        <dd>{money(total)}</dd>
       </div>
     </dl>
-  );
-}
-
-function findSeats(sections: Section[], ids: ReadonlySet<number>) {
-  return sections.flatMap((section) =>
-    section.rows.flatMap((row) =>
-      row.seats
-        .filter((seat) => ids.has(seat.id))
-        .map((seat) => ({
-          id: seat.id,
-          number: seat.number,
-          row: row.label,
-          section: section.name,
-          priceCents: section.price_cents,
-        })),
-    ),
   );
 }

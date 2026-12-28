@@ -83,6 +83,7 @@ var publicErrors = []struct {
 	{idempotency.ErrUnknownUser, errUnauthenticated},
 	{hold.ErrInvalidSeats, invalidRequest("Pick at least one seat, and each seat only once.")},
 	{hold.ErrTooManySeats, newError(http.StatusUnprocessableEntity, "too_many_seats", "That is more seats than one person can hold.")},
+	{hold.ErrSeatLimit, newError(http.StatusUnprocessableEntity, "seat_limit", "That is more seats than one person can have for this event.")},
 	{hold.ErrUnknownSeat, newError(http.StatusUnprocessableEntity, "unknown_seat", "This event has no such seat.")},
 	{idempotency.ErrKeyReused, newError(http.StatusUnprocessableEntity, "idempotency_key_reused", "This idempotency key was used for a different request.")},
 	{hold.ErrSeatsUnavailable, newError(http.StatusConflict, "seats_unavailable", "One or more of these seats was just taken.")},
@@ -123,6 +124,10 @@ func toAPIError(err error) *apiError {
 		var exists *hold.ExistsError
 		if errors.As(err, &exists) {
 			answer.details = map[string]any{"hold_id": exists.HoldID}
+		}
+		var limit *hold.LimitError
+		if errors.As(err, &limit) {
+			answer.details = map[string]any{"limit": limit.Limit, "booked": limit.Booked}
 		}
 		return &answer
 	}

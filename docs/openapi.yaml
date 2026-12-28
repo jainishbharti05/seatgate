@@ -204,6 +204,37 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/SeatMap"}}}
         "404": {$ref: "#/components/responses/NotFound"}
         "429": {$ref: "#/components/responses/TooMany"}
+  /api/events/{event_id}/seats/together:
+    parameters: [{$ref: "#/components/parameters/EventId"}]
+    get:
+      tags: [events]
+      operationId: suggestSeats
+      summary: Suggest free seats side by side
+      description: |
+        Up to 5 groups of neighbours in one row, close to the middle and the
+        stage. They share no seat and come in random order, so that a crowd
+        doesn't go for the same ones. Nothing is held yet, so holding them can
+        still be refused.
+      security: []
+      parameters:
+        - {name: count, in: query, required: true, schema: {type: integer, minimum: 1, maximum: 10}}
+        - {name: section_id, in: query, required: false, description: Only this section, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        "200":
+          description: The groups. There are none if no row has that many free seats together.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups:
+                    type: array
+                    maxItems: 5
+                    items: {type: array, minItems: 1, items: {type: integer, format: int64}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/TooMany"}
   /api/events/{event_id}/seats/stream:
     parameters: [{$ref: "#/components/parameters/EventId"}]
     get:
@@ -326,7 +357,11 @@ paths:
               schema: {$ref: "#/components/schemas/Error"}
               example: {error: {code: seats_unavailable, message: One or more of these seats was just taken., request_id: req_01H}}
         "422":
-          description: "`unknown_seat`, `too_many_seats` or `idempotency_key_reused`"
+          description: |
+            `unknown_seat`, `too_many_seats` or `idempotency_key_reused`.
+            `seat_limit`: with the seats this user has bought already, it would be
+            more than the event's `max_seats_per_user`. `details.limit` has that
+            number and `details.booked` how many they have.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429": {$ref: "#/components/responses/TooMany"}
         "503": {$ref: "#/components/responses/Unavailable"}
@@ -738,7 +773,7 @@ components:
     Event:
       type: object
       description: One showtime of a title at a venue, with its own seats and waiting room
-      required: [id, title_id, name, category, artwork, poster_url, tmdb_id, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold]
+      required: [id, title_id, name, category, artwork, poster_url, tmdb_id, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold, max_seats_per_user]
       properties:
         id: {type: string, format: uuid}
         title_id: {type: string, format: uuid}
@@ -756,6 +791,7 @@ components:
         currency: {type: string, const: usd}
         admit_per_minute: {type: integer}
         max_seats_per_hold: {type: integer}
+        max_seats_per_user: {type: integer, description: What one person can buy in total. Seats that were only held don't count.}
     SeatState: {type: string, enum: [available, held, sold]}
     SeatMap:
       type: object

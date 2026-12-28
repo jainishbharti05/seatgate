@@ -62,7 +62,7 @@ func (q *Queries) EventSales(ctx context.Context, eventID uuid.UUID) (EventSales
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, e.max_seats_per_user, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id
@@ -97,6 +97,7 @@ func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (GetEventRow,
 		&i.Event.CreatedAt,
 		&i.Event.TitleID,
 		&i.Event.VenueID,
+		&i.Event.MaxSeatsPerUser,
 		&i.Name,
 		&i.Category,
 		&i.Artwork,
@@ -182,7 +183,7 @@ func (q *Queries) InsertSection(ctx context.Context, arg InsertSectionParams) er
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, e.max_seats_per_user, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone
 FROM events e
 JOIN titles t ON t.id = e.title_id
 JOIN venues v ON v.id = e.venue_id
@@ -223,6 +224,7 @@ func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
 			&i.Event.CreatedAt,
 			&i.Event.TitleID,
 			&i.Event.VenueID,
+			&i.Event.MaxSeatsPerUser,
 			&i.Name,
 			&i.Category,
 			&i.Artwork,

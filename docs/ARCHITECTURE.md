@@ -69,7 +69,7 @@ sequenceDiagram
     U->>A: GET /queue
     A-->>U: admission token
     U->>A: POST /holds (token, idempotency key)
-    A->>P: lock seats, expire stale holds, insert hold and claims
+    A->>P: lock seats, expire stale holds, insert hold, check the limit per person, insert claims
     A-->>U: 201 hold, 5 minute timer
     U->>A: POST /holds/{id}/checkout
     A->>P: hold becomes paying, payment row inserted

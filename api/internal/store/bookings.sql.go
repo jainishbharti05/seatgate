@@ -30,7 +30,7 @@ func (q *Queries) BookingBuyer(ctx context.Context, bookingID uuid.UUID) (Bookin
 
 const userBookings = `-- name: UserBookings :many
 SELECT b.id, b.status, b.total_cents, b.created_at,
-       e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone,
+       e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, e.max_seats_per_user, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone,
        s.id AS seat_id, sec.name AS section_name, s.row_label, s.seat_number, k.id AS ticket_id
 FROM bookings b
 JOIN events e ON e.id = b.event_id
@@ -100,6 +100,7 @@ func (q *Queries) UserBookings(ctx context.Context, arg UserBookingsParams) ([]U
 			&i.Event.CreatedAt,
 			&i.Event.TitleID,
 			&i.Event.VenueID,
+			&i.Event.MaxSeatsPerUser,
 			&i.Name,
 			&i.Category,
 			&i.Artwork,
