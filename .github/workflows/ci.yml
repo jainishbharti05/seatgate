@@ -57,6 +57,16 @@ jobs:
       - if: failure()
         run: docker compose -f deploy/compose.yaml -f deploy/compose.observability.yaml logs
 
+  # Kills parts of the system during a sale, which takes about 6 minutes.
+  failure-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: make demo-failure
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5

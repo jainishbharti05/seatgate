@@ -79,7 +79,7 @@ func TestCheckNoticesProblems(t *testing.T) {
 			r.captured["pi_b"] = 4999
 		}, checkCaptures},
 		"an audit query found something": {func(r *run) {
-			r.violations = 1
+			r.audits = []audit{{"Seats sold twice", 1}}
 		}, checkAudits},
 		"an abandoned hold lived too long": {func(r *run) {
 			r.shoppers[2].Late = true

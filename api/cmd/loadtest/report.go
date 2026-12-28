@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 )
@@ -58,6 +59,13 @@ func write(out io.Writer, r run, k6 summary, results []result, machine, commit s
 	fmt.Fprintf(out, "The sweeper ended the slowest expired hold after %d ms.\n", r.slowestRelease.Milliseconds())
 	for _, outcome := range slices.Sorted(maps.Keys(outcomes)) {
 		fmt.Fprintf(out, "  %5d %s\n", outcomes[outcome], outcome)
+	}
+	if r.timeline != nil {
+		writeFailures(out, r.timeline, r.outages)
+		fmt.Fprintln(out, "\nThe audit queries in Postgres found:")
+		for _, a := range r.audits {
+			fmt.Fprintf(out, "  %5d %s\n", a.rows, strings.ToLower(a.finds[:1])+a.finds[1:])
+		}
 	}
 	fmt.Fprintln(out)
 

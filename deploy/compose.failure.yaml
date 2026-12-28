@@ -1,0 +1,23 @@
+# Added to compose.yaml and compose.load.yaml by `make demo-failure`.
+services:
+  # run.sh writes this file: nginx/default.conf with a switch to refuse webhooks.
+  web:
+    volumes:
+      - ../loadtest/results/failure/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # Looks at the sale 4 times a second. What it prints is the timeline.
+  watch:
+    image: seatgate-loadtest
+    profiles: [load]
+    command: ["watch", "${EVENT_ID:-}"]
+    environment:
+      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      STRIPE_API_BASE: http://fakepay:8090
+      API_URL: http://web/api
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/healthz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms

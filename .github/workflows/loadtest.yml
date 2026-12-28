@@ -1,0 +1,51 @@
+# Started by hand: Actions, "Load test", "Run workflow". The numbers appear on the
+# page of the run, and all results can be downloaded there.
+name: Load test
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Which test
+        type: choice
+        options: [load-sale, load-spike, demo-failure, load-compare]
+        default: load-sale
+      shoppers:
+        description: How many shoppers. Empty means 2000, or 400 for demo-failure.
+        type: string
+  # A change to this file tests itself.
+  pull_request:
+    paths: [.github/workflows/loadtest.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-${{ github.ref }}
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # load-compare takes about 25
+    env:
+      TEST: ${{ inputs.test || 'load-sale' }}
+      SHOPPERS: ${{ inputs.shoppers }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run ${{ inputs.test || 'load-sale' }}
+        shell: bash # with pipefail, so a failed test isn't hidden by tee
+        run: |
+          case "$SHOPPERS" in *[!0-9]*) echo "shoppers must be a number"; exit 1 ;; esac
+          [ "$TEST" = demo-failure ] || SHOPPERS=${SHOPPERS:-2000}
+          mkdir -p loadtest/results
+          make "$TEST" SHOPPERS="$SHOPPERS" | tee loadtest/results/report.txt
+      - if: always()
+        run: |
+          { echo '```text'; cat loadtest/results/report.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs >loadtest/results/services.log
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.test || 'load-sale' }}
+          path: loadtest/results/
+          if-no-files-found: error

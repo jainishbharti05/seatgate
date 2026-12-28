@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -48,7 +49,7 @@ func (r *run) load(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, e
 	if err != nil {
 		return fmt.Errorf("read bookings: %w", err)
 	}
-	if r.violations, err = countViolations(ctx, store.New(pool)); err != nil {
+	if r.audits, err = runAudits(ctx, store.New(pool)); err != nil {
 		return fmt.Errorf("run audit queries: %w", err)
 	}
 	if err := r.loadCaptures(ctx, pool, cfg, eventID); err != nil {
@@ -76,24 +77,17 @@ func (r *run) waitUntilFinished(ctx context.Context, pool *pgxpool.Pool, eventID
 	}
 }
 
-func countViolations(ctx context.Context, q *store.Queries) (int, error) {
-	soldTwice, err := q.AuditSeatsSoldTwice(ctx)
-	if err != nil {
-		return 0, err
-	}
-	drift, err := q.AuditClaimDrift(ctx)
-	if err != nil {
-		return 0, err
-	}
-	mismatch, err := q.AuditBookingMismatch(ctx)
-	if err != nil {
-		return 0, err
-	}
-	unbooked, err := q.AuditCapturedWithoutBooking(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return len(soldTwice) + len(drift) + len(mismatch) + len(unbooked), nil
+func runAudits(ctx context.Context, q *store.Queries) ([]audit, error) {
+	soldTwice, err1 := q.AuditSeatsSoldTwice(ctx)
+	drift, err2 := q.AuditClaimDrift(ctx)
+	mismatch, err3 := q.AuditBookingMismatch(ctx)
+	unbooked, err4 := q.AuditCapturedWithoutBooking(ctx)
+	return []audit{
+		{"Seats sold twice", len(soldTwice)},
+		{"Seats that disagree with their hold", len(drift)},
+		{"Bookings with other seats than their hold", len(mismatch)},
+		{"Payments taken without a booking", len(unbooked)},
+	}, errors.Join(err1, err2, err3, err4)
 }
 
 // loadCaptures asks fakepay which payments took money. It leaves out those of

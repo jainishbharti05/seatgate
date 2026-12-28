@@ -1,15 +1,25 @@
 #!/bin/sh
-# Runs one load test: `make load-spike SHOPPERS=500`, `make load-sale` or
-# `make load-limits`. It needs only Docker.
+# Runs one load test: `make load-spike SHOPPERS=500`, `make load-sale`,
+# `make load-limits` or `make demo-failure`. It needs only Docker.
 set -eu
 cd "$(dirname "$0")/.."
 scenario=$1
-SHOPPERS=${SHOPPERS:-1000}
+script=$scenario check=check
 # COMPOSE comes from the Makefile.
 compose="$COMPOSE -f deploy/compose.load.yaml"
 results=loadtest/results/$scenario
 mkdir -p "$results"
-rm -f "$results/shoppers.jsonl" "$results/summary.json"
+rm -f "$results/shoppers.jsonl" "$results/summary.json" "$results/timeline.jsonl"
+if [ "$scenario" = failure ]; then
+    # The same crowd as in `sale`, but let in slowly, so the sale lasts until
+    # everything was broken once. More people would only wait longer.
+    script=sale check=failure SHOPPERS=${SHOPPERS:-400}
+    compose="$compose -f deploy/compose.failure.yaml"
+    # The real configuration with a switch to refuse webhooks.
+    sed 's|location /webhooks/ {|& if (-f /tmp/webhooks-blocked) { return 503; }|' deploy/nginx/default.conf >"$results/nginx.conf"
+    grep -q webhooks-blocked "$results/nginx.conf"
+fi
+SHOPPERS=${SHOPPERS:-1000}
 
 COMMIT=$(git rev-parse --short HEAD)
 git diff --quiet HEAD || COMMIT="$COMMIT with changes"
@@ -53,8 +63,24 @@ fi
 EVENT_ID="$event" $compose up --detach --wait --no-deps pages
 trap '$compose rm --stop --force pages >/dev/null 2>&1' EXIT
 
-echo "$SHOPPERS shoppers want 500 seats. This takes 2 to 4 minutes."
+if [ "$scenario" = failure ]; then
+    EVENT_ID="$event" $compose up --detach --wait --no-deps --force-recreate watch
+    compose="$compose" sh loadtest/break.sh "$event" &
+    breaking=$!
+    # Whatever happens, also Ctrl-C, leave a system that works.
+    trap 'exit 1' INT TERM
+    trap '{ kill $breaking; $compose rm --stop --force pages watch; $compose exec -T web rm -f /tmp/webhooks-blocked
+        $compose start api worker redis; } >/dev/null 2>&1 || true' EXIT
+    echo "$SHOPPERS shoppers want 500 seats, and four things break. This takes about 6 minutes."
+else
+    echo "$SHOPPERS shoppers want 500 seats. This takes 2 to 4 minutes."
+fi
 # As the current user, so the files in results/ belong to you.
 $compose run --rm --no-deps -T --user "$(id -u):$(id -g)" -e SHOPPERS="$SHOPPERS" -e EVENT_ID="$event" \
-    k6 run --quiet --log-format raw --console-output /results/shoppers.jsonl "/scripts/$scenario.js"
-$compose run --rm --no-deps -T loadtest check "$event" "$SHOPPERS" /results
+    k6 run --quiet --log-format raw --console-output /results/shoppers.jsonl "/scripts/$script.js"
+if [ "$scenario" = failure ]; then
+    wait "$breaking" || { echo "loadtest/break.sh failed" >&2; exit 1; }
+    # Without stderr, where the Redis library complains while Redis is gone.
+    docker logs "$($compose ps --quiet watch)" 2>/dev/null >"$results/timeline.jsonl"
+fi
+$compose run --rm --no-deps -T loadtest "$check" "$event" "$SHOPPERS" /results
