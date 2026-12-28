@@ -129,6 +129,20 @@ func TestHealthz(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.Code)
 }
 
+// The load balancer then sends new requests to the other instances.
+func TestHealthzAnswers503WhileStopping(t *testing.T) {
+	stopping := make(chan struct{})
+	api := httpapi.New(httpapi.Deps{Logger: slog.New(slog.DiscardHandler), Stopping: stopping})
+	req, res := get(t, api, "/healthz")
+	require.Equal(t, http.StatusOK, res.Code)
+	requireMatchesOpenAPI(t, req, res)
+
+	close(stopping)
+	req, res = get(t, api, "/healthz")
+	require.Equal(t, http.StatusServiceUnavailable, res.Code)
+	requireMatchesOpenAPI(t, req, res)
+}
+
 func TestEachRequestIsLoggedOnce(t *testing.T) {
 	var logs bytes.Buffer
 	api := httpapi.New(httpapi.Deps{Logger: slog.New(slog.NewJSONHandler(&logs, nil))})

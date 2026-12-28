@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -39,6 +40,9 @@ type Config struct {
 	MetricsAddr    string
 	TracesEndpoint string
 	TraceRatio     float64 // the share of traces to keep, from 0 to 1
+	// ShutdownDelay is how long the api keeps working after it was told to stop,
+	// so that a load balancer can notice. Without one it stops at once.
+	ShutdownDelay time.Duration
 }
 
 const minKeyLength = 32
@@ -124,6 +128,13 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("TRACE_RATIO must be a number from 0 to 1"))
 		}
 		cfg.TraceRatio = ratio
+	}
+	if text := getenv("SHUTDOWN_DELAY"); text != "" {
+		delay, err := time.ParseDuration(text)
+		if err != nil || delay < 0 {
+			errs = append(errs, errors.New("SHUTDOWN_DELAY must be a duration such as 10s"))
+		}
+		cfg.ShutdownDelay = delay
 	}
 	// The message leaves the key out, because it could be a live one.
 	if key := cfg.StripeSecretKey; key != "" && !strings.HasPrefix(key, "sk_test_") && !strings.HasPrefix(key, "rk_test_") {

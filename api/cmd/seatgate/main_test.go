@@ -178,3 +178,56 @@ func TestTheLiveSeatMapOutlastsTheTimeoutsAndEndsOnShutdown(t *testing.T) {
 		t.Fatal("the shutdown waits for the stream")
 	}
 }
+
+// Behind a load balancer, an instance that stops keeps working until the load
+// balancer has seen the failing health check and sends its requests elsewhere.
+func TestTheAPIKeepsServingForAMomentWhenItStops(t *testing.T) {
+	t.Parallel()
+	pool := testdb.OwnPool(t)
+	eventID, seats := testdb.NewEvent(t, pool, 300, 600, 1)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // the api takes the port that was free
+	const delay = 3 * time.Second
+	getenv := func(name string) string {
+		return map[string]string{
+			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "HTTP_ADDR": addr,
+			"SESSION_KEY": "a key that only this test uses...", "TOKEN_KEY": "a key that only this test uses...",
+			"STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_WEBHOOK_SECRET": "unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
+			"SHUTDOWN_DELAY": delay.String(),
+		}[name]
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	stopped := make(chan error, 1)
+	go func() { stopped <- run(ctx, []string{"api"}, getenv, io.Discard) }()
+	status := func(path string) int {
+		res, err := http.Get("http://" + addr + path)
+		if err != nil {
+			return 0
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	require.Eventually(t, func() bool { return status("/healthz") == http.StatusOK }, 10*time.Second, 50*time.Millisecond)
+	stream, err := http.Get("http://" + addr + "/api/events/" + eventID.String() + "/seats/stream")
+	require.NoError(t, err)
+	defer stream.Body.Close()
+
+	stop()
+	stoppedAt := time.Now()
+	require.Equal(t, http.StatusServiceUnavailable, status("/healthz"))
+	require.Equal(t, http.StatusOK, status("/api/events"))
+	// A stream that ended now would come back to this same instance.
+	_, err = hold.NewService(pool).Create(t.Context(), eventID, testdb.NewUsers(t, pool, 1)[0], seats)
+	require.NoError(t, err)
+	lines := bufio.NewScanner(stream.Body)
+	sawDelta := false
+	for lines.Scan() { // until the stream ends
+		sawDelta = sawDelta || strings.HasPrefix(lines.Text(), "event: delta")
+	}
+	require.True(t, sawDelta, "the live seat map stopped before the delay was over")
+	require.NoError(t, <-stopped)
+	require.GreaterOrEqual(t, time.Since(stoppedAt), delay)
+}

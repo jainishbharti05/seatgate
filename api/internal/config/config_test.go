@@ -3,6 +3,7 @@ package config_test
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -34,6 +35,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		"IP_LIMIT_PER_MINUTE": "500000", "SIGN_IN_LIMIT_PER_MINUTE": "400000",
 		"ADMIN_USERNAME": "boss", "ADMIN_PASSWORD_HASH": bcryptHash,
 		"METRICS_ADDR": ":9464", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318", "TRACE_RATIO": "0.05",
+		"SHUTDOWN_DELAY": "15s",
 	}))
 	require.NoError(t, err)
 	require.Equal(t, config.Config{
@@ -44,6 +46,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		IPLimitPerMinute: 500000, SignInLimitPerMinute: 400000,
 		AdminUsername: "boss", AdminPasswordHash: []byte(bcryptHash),
 		MetricsAddr: ":9464", TracesEndpoint: "http://localhost:4318", TraceRatio: 0.05,
+		ShutdownDelay: 15 * time.Second,
 	}, cfg)
 }
 
@@ -52,6 +55,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 		"LOG_LEVEL": "loud", "SESSION_KEY": "short", "TOKEN_KEY": "short", "INSECURE_COOKIES": "maybe",
 		"IP_LIMIT_PER_MINUTE": "many", "SIGN_IN_LIMIT_PER_MINUTE": "0",
 		"ADMIN_PASSWORD_HASH": "my password", "OTEL_EXPORTER_OTLP_ENDPOINT": "localhost:4318", "TRACE_RATIO": "5",
+		"SHUTDOWN_DELAY": "15",
 	}))
 	require.ErrorContains(t, err, "DATABASE_URL")
 	require.ErrorContains(t, err, "SESSION_KEY")
@@ -63,6 +67,7 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, "ADMIN_USERNAME")
 	require.ErrorContains(t, err, "OTEL_EXPORTER_OTLP_ENDPOINT")
 	require.ErrorContains(t, err, "TRACE_RATIO")
+	require.ErrorContains(t, err, "SHUTDOWN_DELAY")
 	require.ErrorContains(t, err, "ADMIN_PASSWORD_HASH")
 	require.NotContains(t, err.Error(), "my password")
 }

@@ -111,6 +111,8 @@ type Deps struct {
 	Limits      Limits
 	// PingPostgres and PingRedis return nil if they get an answer.
 	PingPostgres, PingRedis func(context.Context) error
+	// Stopping is closed when this process is about to stop. It can be nil.
+	Stopping <-chan struct{}
 	// SecureCookies makes browsers send cookies only over HTTPS.
 	SecureCookies bool
 }
@@ -131,9 +133,7 @@ func New(deps Deps) http.Handler {
 		s.writeError(w, r, errMethodNotAllowed)
 	})
 
-	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	r.Get("/healthz", s.healthz)
 	r.Get("/readyz", s.readyz)
 	r.Route("/api", func(r chi.Router) {
 		r.Use(withTimeout(requestTimeout))
@@ -178,6 +178,16 @@ func New(deps Deps) http.Handler {
 	// on the body.
 	r.With(withTimeout(requestTimeout), limitBody).Post("/webhooks/stripe", s.stripeWebhook)
 	return r
+}
+
+// healthz tells a load balancer whether to send requests here.
+func (s *server) healthz(w http.ResponseWriter, _ *http.Request) {
+	select {
+	case <-s.Stopping: // a nil channel is never ready
+		w.WriteHeader(http.StatusServiceUnavailable)
+	default:
+		w.WriteHeader(http.StatusOK)
+	}
 }
 
 // pathID reads an id from the URL, and notes it in the trace. A malformed one can't exist, so it is

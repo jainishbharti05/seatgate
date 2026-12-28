@@ -170,6 +170,11 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	); err != nil {
 		return err
 	}
+	// Everything below runs until ctx ends, which is a moment after the signal to
+	// stop. Until then only /healthz changes its answer.
+	stopping := ctx.Done()
+	ctx, stop := delayCancel(ctx, cfg.ShutdownDelay)
+	defer stop()
 	stopTelemetry, err := startTelemetry(ctx, "seatgate-api", cfg, logger)
 	if err != nil {
 		return err
@@ -241,8 +246,20 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		},
 		PingPostgres:  bookingPool.Ping,
 		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+		Stopping:      stopping,
 		SecureCookies: cfg.SecureCookies,
 	}))
+}
+
+// delayCancel returns a context that ends some time after its parent. Call
+// cancel to end it at once.
+func delayCancel(parent context.Context, delay time.Duration) (ctx context.Context, cancel context.CancelFunc) {
+	if delay == 0 {
+		return context.WithCancel(parent)
+	}
+	ctx, cancel = context.WithCancel(context.WithoutCancel(parent))
+	context.AfterFunc(parent, func() { time.AfterFunc(delay, cancel) })
+	return ctx, cancel
 }
 
 // seats is the part of the api that depends on who decides who owns a seat. The
