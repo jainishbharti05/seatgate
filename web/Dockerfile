@@ -1,4 +1,4 @@
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /src
 # Dependencies change rarely, so they get their own cached layer.
 COPY package.json package-lock.json ./
@@ -11,5 +11,5 @@ ARG VITE_MAILBOX_URL=
 RUN npm run build
 
 # deploy/compose.yaml mounts the nginx configuration.
-FROM nginx:1.30-alpine
+FROM nginx:1.31-alpine
 COPY --from=build /src/dist /usr/share/nginx/html
