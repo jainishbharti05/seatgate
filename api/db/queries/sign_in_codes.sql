@@ -8,9 +8,11 @@ SELECT email FROM sign_in_codes WHERE id = @id;
 
 -- name: RecentSignInCodes :one
 -- How many codes went to this email within the last hour, and in how many
--- seconds the oldest of them is an hour old.
+-- seconds the oldest of them is an hour old. now() is when this transaction began.
+-- If it then waited for the lock, a code can be newer than that, so without the
+-- limit the answer would be a little more than an hour.
 SELECT count(*) AS sent,
-       coalesce(extract(epoch FROM min(created_at) + interval '1 hour' - now()), 0)::float8 AS oldest_ends_in
+       least(coalesce(extract(epoch FROM min(created_at) + interval '1 hour' - now()), 0), 3600)::float8 AS oldest_ends_in
 FROM sign_in_codes
 WHERE email = @email AND created_at > now() - interval '1 hour';
 
