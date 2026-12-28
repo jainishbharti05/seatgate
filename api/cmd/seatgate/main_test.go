@@ -57,15 +57,16 @@ func TestCommandsNameTheSettingsTheyMiss(t *testing.T) {
 
 func TestWorkerExpiresHoldsAdmitsPeopleAndStopsWhenAsked(t *testing.T) {
 	pool := testdb.OwnPool(t)
+	titleID, venueID := testdb.NewTitleAndVenue(t, pool)
 	var holdID uuid.UUID
 	require.NoError(t, pool.QueryRow(t.Context(), `
 		WITH u AS (INSERT INTO users (email) VALUES ('a@example.com') RETURNING id),
 		e AS (
-			INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-			VALUES ('Test', 'Hall', now() + interval '1 day', now(), now(), 100) RETURNING id
+			INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+			VALUES ($1, $2, now() + interval '1 day', now(), now(), 100) RETURNING id
 		)
 		INSERT INTO holds (event_id, user_id, total_cents, expires_at)
-		SELECT e.id, u.id, 5000, now() + interval '1 second' FROM e, u RETURNING id`).Scan(&holdID))
+		SELECT e.id, u.id, 5000, now() + interval '1 second' FROM e, u RETURNING id`, titleID, venueID).Scan(&holdID))
 
 	// Someone waits, because admissions are paused until the worker starts.
 	eventID, user := testdb.QueryOne[uuid.UUID](t, pool, `UPDATE events SET admit_per_minute = 0 RETURNING id`), uuid.New()

@@ -33,10 +33,11 @@ const (
 func newHouse(t *testing.T, saleStartsIn time.Duration, perMinute int) *house {
 	t.Helper()
 	h := &house{t: t, pool: testdb.OwnPool(t), rdb: testdb.Redis(t)}
+	titleID, venueID := testdb.NewTitleAndVenue(t, h.pool)
 	h.event = testdb.QueryOne[uuid.UUID](t, h.pool, `
-		INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-		VALUES ('Test', 'Hall', now() + interval '1 day', now() - interval '2 minutes', now() + make_interval(secs => $1), $2)
-		RETURNING id`, saleStartsIn.Seconds(), perMinute)
+		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+		VALUES ($1, $2, now() + interval '1 day', now() - interval '2 minutes', now() + make_interval(secs => $3), $4)
+		RETURNING id`, titleID, venueID, saleStartsIn.Seconds(), perMinute)
 	h.room = h.newRoom()
 	return h
 }

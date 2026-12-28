@@ -43,8 +43,13 @@ until_true() {
 }
 
 seat=$(sql <<SQL
-INSERT INTO events (id, name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-VALUES ('$event', 'Alert check', 'Nowhere', now() + interval '1 hour', now(), now(), 1);
+WITH title AS (
+    INSERT INTO titles (name, category) VALUES ('Alert check $event', 'concert') RETURNING id
+), venue AS (
+    INSERT INTO venues (name, city) VALUES ('Nowhere $event', 'Nowhere') RETURNING id
+)
+INSERT INTO events (id, title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+SELECT '$event', title.id, venue.id, now() + interval '1 hour', now(), now(), 1 FROM title, venue;
 INSERT INTO sections (event_id, name, price_cents, position) VALUES ('$event', 'Floor', 5000, 1);
 INSERT INTO seats (event_id, section_id, row_label, seat_number)
 SELECT event_id, id, 'A', n FROM sections, generate_series(1, 5) n WHERE event_id = '$event';

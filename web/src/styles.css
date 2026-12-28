@@ -61,7 +61,9 @@ h1 {
 .events { padding: 32px 24px; max-width: 60rem; }
 .events ul { list-style: none; padding: 0; margin-top: 24px; }
 .events li { padding: 16px 0; border-top: 1px solid var(--plaster-shade); }
-.events li a { display: block; color: inherit; font-size: 1.4rem; font-weight: 700; }
+.events li > a { display: block; color: inherit; font-size: 1.4rem; font-weight: 700; }
+.events .showtimes { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 8px; }
+.events section { margin-top: 24px; }
 
 .event {
   display: grid;
@@ -177,7 +179,7 @@ h1 {
   font-weight: 700;
 }
 .field { display: block; margin: 16px 0; font-size: 0.95rem; }
-.field input {
+.field input, .field select {
   display: block;
   width: 100%;
   margin-top: 4px;

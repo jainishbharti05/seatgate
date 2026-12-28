@@ -45,7 +45,7 @@ func office(t *testing.T, pool *pgxpool.Pool, rdb *redis.Client) *client {
 
 func newEventBody(id uuid.UUID) string {
 	start := time.Now().UTC().Add(48 * time.Hour).Format(time.RFC3339)
-	return `{"id":"` + id.String() + `","name":"Opening Night","venue":"Hall","starts_at":"` + start + `",
+	return `{"id":"` + id.String() + `","name":"Opening Night","category":"theatre","venue":"Hall","city":"Pune","starts_at":"` + start + `",
 		"sale_starts_at":"` + time.Now().UTC().Format(time.RFC3339) + `","admit_per_minute":0,
 		"sections":[{"name":"Stalls","price_cents":12050,"rows":2,"seats_per_row":3}]}`
 }

@@ -124,9 +124,10 @@ func TestSeatMapOfAnUnknownEvent(t *testing.T) {
 
 func newEvent(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
+	titleID, venueID := testdb.NewTitleAndVenue(t, pool)
 	return insert[uuid.UUID](t, pool, `
-		INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-		VALUES ('Test', 'Hall', now() + interval '1 day', now(), now(), 100) RETURNING id`)
+		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+		VALUES ($1, $2, now() + interval '1 day', now(), now(), 100) RETURNING id`, titleID, venueID)
 }
 
 func newSection(t *testing.T, pool *pgxpool.Pool, eventID uuid.UUID) int64 {
@@ -172,6 +173,7 @@ func TestGetAndListEvents(t *testing.T) {
 	require.NotNil(t, none, "nil would become null in JSON")
 	require.Empty(t, none)
 
+	sharedTitle, _ := testdb.NewTitleAndVenue(t, pool)
 	later, sooner := newEvent(t, pool), newEvent(t, pool)
 	_, err = pool.Exec(t.Context(), `UPDATE events SET starts_at = starts_at + interval '1 day' WHERE id = $1`, later)
 	require.NoError(t, err)
@@ -186,6 +188,10 @@ func TestGetAndListEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, all[1], one)
 	require.Equal(t, time.UTC, one.StartsAt.Location())
+	require.Equal(t, "Test", one.Name, "from its title")
+	require.Equal(t, "Hall", one.Venue)
+	require.Equal(t, "Mumbai", one.City)
+	require.Equal(t, sharedTitle, one.TitleID)
 
 	_, err = events.Get(t.Context(), uuid.New())
 	require.ErrorIs(t, err, event.ErrNotFound)

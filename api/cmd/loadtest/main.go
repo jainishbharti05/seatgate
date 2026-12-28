@@ -178,9 +178,15 @@ var sales = map[string]sale{
 // abandoned seats come back while the shoppers are still there.
 func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID, err error) {
 	err = pool.QueryRow(ctx, `
-		WITH event AS (
-			INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-			VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS'), 'Main Hall', now() + interval '1 day', now(), now() + $1, $2, 20, $3)
+		WITH title AS (
+			INSERT INTO titles (name, category) VALUES ('Load test ' || to_char(now(), 'YYYY-MM-DD HH24:MI:SS.US'), 'concert')
+			RETURNING id
+		), venue AS (
+			INSERT INTO venues (name, city) VALUES ('Main Hall', 'Load test')
+			ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name RETURNING id
+		), event AS (
+			INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
+			SELECT title.id, venue.id, now() + interval '1 day', now(), now() + $1, $2, 20, $3 FROM title, venue
 			RETURNING id
 		), new_sections AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

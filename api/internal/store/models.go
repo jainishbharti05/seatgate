@@ -27,8 +27,6 @@ type BookingSeat struct {
 
 type Event struct {
 	ID              uuid.UUID
-	Name            string
-	Venue           string
 	StartsAt        time.Time
 	LobbyOpensAt    time.Time
 	SaleStartsAt    time.Time
@@ -38,6 +36,8 @@ type Event struct {
 	PaymentSeconds  int32
 	MaxSeatsPerHold int32
 	CreatedAt       time.Time
+	TitleID         uuid.UUID
+	VenueID         uuid.UUID
 }
 
 type Hold struct {
@@ -98,9 +98,28 @@ type Section struct {
 	Position   int32
 }
 
+type Title struct {
+	ID              uuid.UUID
+	Name            string
+	Category        string
+	Description     string
+	Languages       []string
+	DurationMinutes *int32
+	MinAge          int32
+	CreatedAt       time.Time
+}
+
 type User struct {
 	ID        uuid.UUID
 	Email     string
+	CreatedAt time.Time
+}
+
+type Venue struct {
+	ID        uuid.UUID
+	Name      string
+	City      string
+	Address   string
 	CreatedAt time.Time
 }
 

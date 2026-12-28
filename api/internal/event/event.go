@@ -17,11 +17,13 @@ import (
 // ErrNotFound is returned when there is no event with the given id.
 var ErrNotFound = errors.New("event not found")
 
-// Event is the Event schema in docs/openapi.yaml.
+// Event is one showtime of a title, and the Event schema in docs/openapi.yaml.
 type Event struct {
 	ID              uuid.UUID `json:"id"`
-	Name            string    `json:"name"`
+	TitleID         uuid.UUID `json:"title_id"`
+	Name            string    `json:"name"` // of the title
 	Venue           string    `json:"venue"`
+	City            string    `json:"city"`
 	StartsAt        time.Time `json:"starts_at"`
 	LobbyOpensAt    time.Time `json:"lobby_opens_at"`
 	SaleStartsAt    time.Time `json:"sale_starts_at"`
@@ -71,7 +73,7 @@ func (s *Service) List(ctx context.Context) ([]Event, error) {
 	}
 	events := make([]Event, len(rows))
 	for i, row := range rows {
-		events[i] = fromRow(row)
+		events[i] = fromRow(store.GetEventRow(row))
 	}
 	return events, nil
 }
@@ -88,17 +90,21 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Event, error) {
 	return fromRow(row), nil
 }
 
-func fromRow(row store.Event) Event {
+// fromRow also takes the rows of ListEvents, which have the same fields.
+func fromRow(row store.GetEventRow) Event {
+	e := row.Event
 	return Event{
-		ID:              row.ID,
+		ID:              e.ID,
+		TitleID:         e.TitleID,
 		Name:            row.Name,
 		Venue:           row.Venue,
-		StartsAt:        row.StartsAt.UTC(),
-		LobbyOpensAt:    row.LobbyOpensAt.UTC(),
-		SaleStartsAt:    row.SaleStartsAt.UTC(),
-		Currency:        row.Currency,
-		AdmitPerMinute:  row.AdmitPerMinute,
-		MaxSeatsPerHold: row.MaxSeatsPerHold,
+		City:            row.City,
+		StartsAt:        e.StartsAt.UTC(),
+		LobbyOpensAt:    e.LobbyOpensAt.UTC(),
+		SaleStartsAt:    e.SaleStartsAt.UTC(),
+		Currency:        e.Currency,
+		AdmitPerMinute:  e.AdmitPerMinute,
+		MaxSeatsPerHold: e.MaxSeatsPerHold,
 	}
 }
 

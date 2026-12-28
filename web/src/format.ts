@@ -1,3 +1,5 @@
+import type { Category, Title } from "./api";
+
 /** 12050 becomes "$120.50". Uses integers only, never a float for money. */
 export function money(cents: number): string {
   const dollars = Math.trunc(cents / 100).toLocaleString("en-US");
@@ -22,6 +24,27 @@ export function countdown(ms: number): string {
 
 export function dateTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+}
+
+const CATEGORIES: Record<Category, string> = {
+  movie: "Movie",
+  concert: "Concert",
+  comedy: "Comedy",
+  theatre: "Theatre",
+  sport: "Sports",
+};
+
+/** The categories in the order in which people choose from them. */
+export const categories = Object.entries(CATEGORIES) as [Category, string][];
+
+/** "Movie, 126 min, Hindi, English, 7 and over", without what is not known. */
+export function facts(title: Title): string {
+  return [
+    CATEGORIES[title.category],
+    title.duration_minutes && `${title.duration_minutes} min`,
+    ...title.languages,
+    title.min_age > 0 && `${title.min_age} and over`,
+  ].filter(Boolean).join(", ");
 }
 
 export function count(n: number, noun: string, plural = noun + "s"): string {

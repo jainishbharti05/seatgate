@@ -25,7 +25,8 @@ seatgate/
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
       auth/               session cookies of shoppers and the admin
-      event/              events, sections, seats, admission rate, sales numbers
+      title/              films, concerts and other titles, with their venues and showtimes
+      event/              events (one showtime each), sections, seats, admission rate, sales numbers
       hold/               create, release and expire holds
       booking/            reads what someone has bought
       payment/            checkout, confirm, capture, cancel, webhook inbox, audit
@@ -39,7 +40,7 @@ seatgate/
       store/              sqlc output and transaction helper
       lockbench/          Redis-lock versions, build tag "lockbench"
     db/
-      seed.sql            the demo event
+      seed.sql            sample titles, venues and showtimes, and the demo event
       migrations/         goose SQL files
       queries/            SQL that sqlc reads
   web/                    React, TypeScript, Vite. The waiting page is wait.html, without React.

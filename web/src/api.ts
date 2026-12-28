@@ -2,10 +2,37 @@
 
 export type User = { id: string; email: string };
 
-export type Event = {
+export type Category = "movie" | "concert" | "comedy" | "theatre" | "sport";
+
+export type Title = {
   id: string;
   name: string;
+  category: Category;
+  description: string;
+  languages: string[];
+  /** Null when not known. */
+  duration_minutes: number | null;
+  /** 0 means everyone. */
+  min_age: number;
+};
+
+export type Venue = {
+  id: string;
+  name: string;
+  city: string;
+  address: string;
+  showtimes: { event_id: string; starts_at: string; sale_starts_at: string }[];
+};
+
+export type TitleWithVenues = Title & { venues: Venue[] };
+
+/** One showtime of a title, with its own seats and waiting room. */
+export type Event = {
+  id: string;
+  title_id: string;
+  name: string;
   venue: string;
+  city: string;
   starts_at: string;
   sale_starts_at: string;
   /** How many people the waiting room lets in. */
@@ -54,7 +81,9 @@ export type NewEvent = {
   /** Chosen here, so that sending the same event twice creates one. */
   id: string;
   name: string;
+  category: Category;
   venue: string;
+  city: string;
   starts_at: string;
   sale_starts_at: string;
   admit_per_minute: number;
@@ -172,6 +201,8 @@ export const api = {
   getSession: () => request<User>("GET", "/session"),
   signIn: (email: string) => request<User>("POST", "/session", { email }),
   signOut: () => request<void>("DELETE", "/session"),
+  listTitles: () => request<{ titles: Title[] }>("GET", "/titles").then((r) => r.titles),
+  getTitle: (titleId: string) => request<TitleWithVenues>("GET", `/titles/${id(titleId)}`),
   listEvents: () => request<{ events: Event[] }>("GET", "/events").then((r) => r.events),
   getEvent: (eventId: string) => request<Event>("GET", `/events/${id(eventId)}`),
   getSeats: (eventId: string) => request<SeatMap>("GET", `/events/${id(eventId)}/seats`),

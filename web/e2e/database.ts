@@ -12,9 +12,14 @@ const events: string[] = [];
 /** Creates an event with one row of ten seats and returns its id. */
 export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinute = 6000): string {
   const eventId = sql(`
-    WITH event AS (
-      INSERT INTO events (name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-      VALUES ('Browser test', 'Hall', now() + interval '1 day', now(), now(), ${admitPerMinute}, ${holdSeconds}, ${paymentSeconds}) RETURNING id
+    WITH title AS (
+      INSERT INTO titles (name, category) VALUES ('Browser test ' || gen_random_uuid(), 'concert') RETURNING id
+    ), venue AS (
+      INSERT INTO venues (name, city) VALUES ('Hall ' || gen_random_uuid(), 'Mumbai') RETURNING id
+    ), event AS (
+      INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
+      SELECT title.id, venue.id, now() + interval '1 day', now(), now(), ${admitPerMinute}, ${holdSeconds}, ${paymentSeconds}
+      FROM title, venue RETURNING id
     ), section AS (
       INSERT INTO sections (event_id, name, price_cents, position)
       SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id
@@ -25,6 +30,18 @@ export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinu
     SELECT id FROM event`);
   events.push(eventId);
   return eventId;
+}
+
+/** Adds a showtime of the same title, hours after the first one, at its venue or another one. */
+export function addShowtime(eventId: string, hours: number, otherVenue?: string) {
+  const venue = otherVenue
+    ? `INSERT INTO venues (name, city) VALUES ('${otherVenue}', 'Delhi') RETURNING id`
+    : `SELECT venue_id AS id FROM events WHERE id = '${eventId}'`;
+  events.push(sql(`
+    WITH venue AS (${venue})
+    INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+    SELECT e.title_id, venue.id, e.starts_at + interval '${hours} hours', now(), now(), 100
+    FROM events e, venue WHERE e.id = '${eventId}' RETURNING id`));
 }
 
 export function setRate(eventId: string, admitPerMinute: number) {
@@ -78,6 +95,7 @@ export const removeLater = (eventId: string) => events.push(eventId);
 /** Removes them again, because they are in the local development database. */
 export function deleteEvents() {
   for (const id of events.splice(0)) {
+    const [title, venue] = sql(`SELECT title_id || ' ' || venue_id FROM events WHERE id = '${id}'`).split(" ");
     sql(`
       DELETE FROM booking_seats WHERE seat_id IN (SELECT id FROM seats WHERE event_id = '${id}');
       DELETE FROM bookings WHERE event_id = '${id}';
@@ -86,7 +104,9 @@ export function deleteEvents() {
       DELETE FROM holds WHERE event_id = '${id}';
       DELETE FROM seats WHERE event_id = '${id}';
       DELETE FROM sections WHERE event_id = '${id}';
-      DELETE FROM events WHERE id = '${id}'`);
+      DELETE FROM events WHERE id = '${id}';
+      DELETE FROM titles WHERE id = '${title}' AND NOT EXISTS (SELECT 1 FROM events WHERE title_id = '${title}');
+      DELETE FROM venues WHERE id = '${venue}' AND NOT EXISTS (SELECT 1 FROM events WHERE venue_id = '${venue}')`);
   }
 }
 

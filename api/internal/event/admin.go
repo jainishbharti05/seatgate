@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,6 +34,12 @@ const (
 	maxYears     = 5
 )
 
+// categories are the ones that the titles table allows.
+var categories = []string{"movie", "concert", "comedy", "theatre", "sport"}
+
+// errExists undoes what Create has added for an event that already exists.
+var errExists = errors.New("event exists")
+
 // InvalidError says in one sentence, meant for people, what is wrong with a
 // request.
 type InvalidError string
@@ -43,9 +50,13 @@ func invalid(format string, args ...any) error { return InvalidError(fmt.Sprintf
 
 // New is the NewEvent schema in docs/openapi.yaml.
 type New struct {
-	ID           uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// Name and Category say which title this is a showtime of, and Venue and City
+	// where. Create adds the ones that don't exist yet.
 	Name         string     `json:"name"`
+	Category     string     `json:"category"`
 	Venue        string     `json:"venue"`
+	City         string     `json:"city"`
 	StartsAt     time.Time  `json:"starts_at"`
 	SaleStartsAt time.Time  `json:"sale_starts_at"`
 	LobbyOpensAt *time.Time `json:"lobby_opens_at"` // nil means some minutes before the sale
@@ -64,7 +75,7 @@ type NewSection struct {
 // checked returns n without spaces around names and with the default for the
 // lobby, or an InvalidError.
 func (n New) checked(now time.Time) (New, error) {
-	n.Name, n.Venue = strings.TrimSpace(n.Name), strings.TrimSpace(n.Venue)
+	n.Name, n.Venue, n.City = strings.TrimSpace(n.Name), strings.TrimSpace(n.Venue), strings.TrimSpace(n.City)
 	if n.LobbyOpensAt == nil {
 		n.LobbyOpensAt = new(n.SaleStartsAt.Add(-defaultLobby))
 	}
@@ -73,8 +84,12 @@ func (n New) checked(now time.Time) (New, error) {
 		return New{}, invalid("The event needs an id.")
 	case !validName(n.Name):
 		return New{}, invalid("The event needs a name of at most %d characters.", maxNameLength)
+	case !slices.Contains(categories, n.Category):
+		return New{}, invalid("The category has to be one of %s.", strings.Join(categories, ", "))
 	case !validName(n.Venue):
 		return New{}, invalid("The event needs a venue of at most %d characters.", maxNameLength)
+	case !validName(n.City):
+		return New{}, invalid("The venue needs a city of at most %d characters.", maxNameLength)
 	case !n.StartsAt.After(now):
 		return New{}, invalid("The event has to start in the future.")
 	case n.StartsAt.After(now.AddDate(maxYears, 0, 0)) || n.LobbyOpensAt.Before(now.AddDate(-maxYears, 0, 0)):
@@ -134,34 +149,43 @@ func (s *Service) Create(ctx context.Context, n New) (e Event, created bool, err
 	if err != nil {
 		return Event{}, false, err
 	}
-	var row store.Event
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		titleID, err := q.TitleByName(ctx, store.TitleByNameParams{Name: n.Name, Category: n.Category})
+		if err != nil {
+			return err
+		}
+		venueID, err := q.VenueByName(ctx, store.VenueByNameParams{Name: n.Venue, City: n.City})
+		if err != nil {
+			return err
+		}
 		// If the same event is being created right now, this waits for it.
 		inserted, err := q.InsertEvent(ctx, store.InsertEventParams{
-			ID: n.ID, Name: n.Name, Venue: n.Venue, StartsAt: n.StartsAt,
+			ID: n.ID, TitleID: titleID, VenueID: venueID, StartsAt: n.StartsAt,
 			LobbyOpensAt: *n.LobbyOpensAt, SaleStartsAt: n.SaleStartsAt, AdmitPerMinute: *n.AdmitPerMinute,
 		})
 		if err != nil {
 			return err
 		}
-		if created = inserted == 1; created {
-			for i, section := range n.Sections {
-				if err := q.InsertSection(ctx, store.InsertSectionParams{
-					EventID: n.ID, Name: section.Name, PriceCents: section.PriceCents, Position: int32(i + 1),
-					RowCount: section.Rows, SeatsPerRow: section.SeatsPerRow,
-				}); err != nil {
-					return err
-				}
+		if inserted == 0 {
+			return errExists
+		}
+		for i, section := range n.Sections {
+			if err := q.InsertSection(ctx, store.InsertSectionParams{
+				EventID: n.ID, Name: section.Name, PriceCents: section.PriceCents, Position: int32(i + 1),
+				RowCount: section.Rows, SeatsPerRow: section.SeatsPerRow,
+			}); err != nil {
+				return err
 			}
 		}
-		row, err = q.GetEvent(ctx, n.ID)
-		return err
+		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errExists) {
 		return Event{}, false, fmt.Errorf("create event: %w", err)
 	}
-	return fromRow(row), created, nil
+	created = err == nil
+	e, err = s.Get(ctx, n.ID)
+	return e, created, err
 }
 
 // SetRate changes how many people per minute the waiting room lets in. 0 lets
@@ -170,14 +194,14 @@ func (s *Service) SetRate(ctx context.Context, id uuid.UUID, perMinute int32) (E
 	if err := checkRate(perMinute); err != nil {
 		return Event{}, err
 	}
-	row, err := s.queries.SetAdmissionRate(ctx, store.SetAdmissionRateParams{EventID: id, AdmitPerMinute: perMinute})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Event{}, ErrNotFound
-	}
+	changed, err := s.queries.SetAdmissionRate(ctx, store.SetAdmissionRateParams{EventID: id, AdmitPerMinute: perMinute})
 	if err != nil {
 		return Event{}, fmt.Errorf("set admission rate: %w", err)
 	}
-	return fromRow(row), nil
+	if changed == 0 {
+		return Event{}, ErrNotFound
+	}
+	return s.Get(ctx, id)
 }
 
 // Sales is what an event has sold by now.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Event, type NewEvent } from "./api";
-import { count, dateTime, parseMoney } from "./format";
+import { api, type Category, type Event, type NewEvent } from "./api";
+import { categories, count, dateTime, parseMoney } from "./format";
 
 type Explain = (error: unknown) => string;
 
@@ -21,7 +21,7 @@ export function AdminEvents({ explain }: { explain: Explain }) {
         {events?.map((event) => (
           <li key={event.id}>
             <a href={`/admin/events/${event.id}`}>{event.name}</a>
-            <span>{event.venue}, {dateTime(event.starts_at)}</span>
+            <span>{event.venue}, {event.city}, {dateTime(event.starts_at)}</span>
           </li>
         ))}
       </ul>
@@ -72,7 +72,9 @@ function EventForm({ explain }: { explain: Explain }) {
     }
     const event = {
       name: text("name"),
+      category: text("category") as Category,
       venue: text("venue"),
+      city: text("city"),
       starts_at: new Date(text("starts_at")).toISOString(),
       sale_starts_at: new Date(text("sale_starts_at")).toISOString(),
       admit_per_minute: Number(text("rate")),
@@ -97,11 +99,19 @@ function EventForm({ explain }: { explain: Explain }) {
       <h2>New event</h2>
       <div className="fields">
         <label className="field">Event name<input name="name" required maxLength={200} /></label>
+        <label className="field">
+          Category
+          <select name="category" defaultValue="concert">
+            {categories.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
         <label className="field">Venue<input name="venue" required maxLength={200} /></label>
+        <label className="field">City<input name="city" required maxLength={200} /></label>
         <label className="field">Event starts<input name="starts_at" type="datetime-local" required defaultValue={times.start} /></label>
         <label className="field">Sale starts<input name="sale_starts_at" type="datetime-local" required defaultValue={times.sale} /></label>
         <label className="field">People let in per minute<input name="rate" type="number" required min={0} max={100_000} defaultValue={100} /></label>
       </div>
+      <p>Use the same name and category again to add another showtime of the same title.</p>
       <p>Times are in your time zone. The waiting room opens 5 minutes before the sale.</p>
 
       {sections.map((s, i) => (

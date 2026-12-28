@@ -38,8 +38,9 @@ up-stripe: .env ## The same, but pay in the Stripe sandbox with the keys from .e
 down: ## Stop everything and keep the data
 	$(COMPOSE) down --remove-orphans
 
-seed: ## Add a demo event with 500 seats
+seed: ## Add sample movies and shows in three cities, and a demo event with 500 seats
 	$(COMPOSE) exec -T postgres psql -U seatgate -d seatgate -v ON_ERROR_STOP=1 -q < api/db/seed.sql
+	@echo "What is on: http://localhost:8080"
 	@echo "Seat map: http://localhost:8080/events/$(DEMO_EVENT)"
 
 logs: ## Follow the logs of our own services

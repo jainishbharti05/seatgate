@@ -62,39 +62,53 @@ func (q *Queries) EventSales(ctx context.Context, eventID uuid.UUID) (EventSales
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, hold_seconds, payment_seconds, max_seats_per_hold, created_at FROM events WHERE id = $1
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, v.name AS venue, v.city
+FROM events e
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
+WHERE e.id = $1
 `
 
-func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (Event, error) {
+type GetEventRow struct {
+	Event Event
+	Name  string
+	Venue string
+	City  string
+}
+
+func (q *Queries) GetEvent(ctx context.Context, eventID uuid.UUID) (GetEventRow, error) {
 	row := q.db.QueryRow(ctx, getEvent, eventID)
-	var i Event
+	var i GetEventRow
 	err := row.Scan(
-		&i.ID,
+		&i.Event.ID,
+		&i.Event.StartsAt,
+		&i.Event.LobbyOpensAt,
+		&i.Event.SaleStartsAt,
+		&i.Event.Currency,
+		&i.Event.AdmitPerMinute,
+		&i.Event.HoldSeconds,
+		&i.Event.PaymentSeconds,
+		&i.Event.MaxSeatsPerHold,
+		&i.Event.CreatedAt,
+		&i.Event.TitleID,
+		&i.Event.VenueID,
 		&i.Name,
 		&i.Venue,
-		&i.StartsAt,
-		&i.LobbyOpensAt,
-		&i.SaleStartsAt,
-		&i.Currency,
-		&i.AdmitPerMinute,
-		&i.HoldSeconds,
-		&i.PaymentSeconds,
-		&i.MaxSeatsPerHold,
-		&i.CreatedAt,
+		&i.City,
 	)
 	return i, err
 }
 
 const insertEvent = `-- name: InsertEvent :execrows
-INSERT INTO events (id, name, venue, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
+INSERT INTO events (id, title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (id) DO NOTHING
 `
 
 type InsertEventParams struct {
 	ID             uuid.UUID
-	Name           string
-	Venue          string
+	TitleID        uuid.UUID
+	VenueID        uuid.UUID
 	StartsAt       time.Time
 	LobbyOpensAt   time.Time
 	SaleStartsAt   time.Time
@@ -105,8 +119,8 @@ type InsertEventParams struct {
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertEvent,
 		arg.ID,
-		arg.Name,
-		arg.Venue,
+		arg.TitleID,
+		arg.VenueID,
 		arg.StartsAt,
 		arg.LobbyOpensAt,
 		arg.SaleStartsAt,
@@ -158,31 +172,45 @@ func (q *Queries) InsertSection(ctx context.Context, arg InsertSectionParams) er
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, hold_seconds, payment_seconds, max_seats_per_hold, created_at FROM events ORDER BY starts_at, id
+SELECT e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, t.name, v.name AS venue, v.city
+FROM events e
+JOIN titles t ON t.id = e.title_id
+JOIN venues v ON v.id = e.venue_id
+ORDER BY e.starts_at, e.id
 `
 
-func (q *Queries) ListEvents(ctx context.Context) ([]Event, error) {
+type ListEventsRow struct {
+	Event Event
+	Name  string
+	Venue string
+	City  string
+}
+
+func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
 	rows, err := q.db.Query(ctx, listEvents)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Event
+	var items []ListEventsRow
 	for rows.Next() {
-		var i Event
+		var i ListEventsRow
 		if err := rows.Scan(
-			&i.ID,
+			&i.Event.ID,
+			&i.Event.StartsAt,
+			&i.Event.LobbyOpensAt,
+			&i.Event.SaleStartsAt,
+			&i.Event.Currency,
+			&i.Event.AdmitPerMinute,
+			&i.Event.HoldSeconds,
+			&i.Event.PaymentSeconds,
+			&i.Event.MaxSeatsPerHold,
+			&i.Event.CreatedAt,
+			&i.Event.TitleID,
+			&i.Event.VenueID,
 			&i.Name,
 			&i.Venue,
-			&i.StartsAt,
-			&i.LobbyOpensAt,
-			&i.SaleStartsAt,
-			&i.Currency,
-			&i.AdmitPerMinute,
-			&i.HoldSeconds,
-			&i.PaymentSeconds,
-			&i.MaxSeatsPerHold,
-			&i.CreatedAt,
+			&i.City,
 		); err != nil {
 			return nil, err
 		}
@@ -332,8 +360,8 @@ func (q *Queries) SeatStates(ctx context.Context, eventID uuid.UUID) ([]SeatStat
 	return items, nil
 }
 
-const setAdmissionRate = `-- name: SetAdmissionRate :one
-UPDATE events SET admit_per_minute = $1 WHERE id = $2 RETURNING id, name, venue, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, hold_seconds, payment_seconds, max_seats_per_hold, created_at
+const setAdmissionRate = `-- name: SetAdmissionRate :execrows
+UPDATE events SET admit_per_minute = $1 WHERE id = $2
 `
 
 type SetAdmissionRateParams struct {
@@ -341,22 +369,10 @@ type SetAdmissionRateParams struct {
 	EventID        uuid.UUID
 }
 
-func (q *Queries) SetAdmissionRate(ctx context.Context, arg SetAdmissionRateParams) (Event, error) {
-	row := q.db.QueryRow(ctx, setAdmissionRate, arg.AdmitPerMinute, arg.EventID)
-	var i Event
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Venue,
-		&i.StartsAt,
-		&i.LobbyOpensAt,
-		&i.SaleStartsAt,
-		&i.Currency,
-		&i.AdmitPerMinute,
-		&i.HoldSeconds,
-		&i.PaymentSeconds,
-		&i.MaxSeatsPerHold,
-		&i.CreatedAt,
-	)
-	return i, err
+func (q *Queries) SetAdmissionRate(ctx context.Context, arg SetAdmissionRateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAdmissionRate, arg.AdmitPerMinute, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

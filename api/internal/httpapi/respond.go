@@ -20,6 +20,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
+	"github.com/jainishbharti05/seatgate/api/internal/title"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -65,6 +66,7 @@ var publicErrors = []struct {
 	err    error
 	answer *apiError
 }{
+	{title.ErrNotFound, errNotFound},
 	{event.ErrNotFound, errNotFound},
 	{seatmap.ErrEventNotFound, errNotFound},
 	{seatmap.ErrStopped, errUnavailable},
