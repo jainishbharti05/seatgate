@@ -188,17 +188,24 @@ func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
 
 // This tests the test above. The same churn against code that checks first and
 // inserts later must find oversold seats, or a clean result proves nothing.
+//
+// Two people who both pay for one seat are rare, and rarer on a slow machine. So
+// this doesn't share the machine with the churn above, and has three attempts.
 func TestChurnCatchesABrokenVersion(t *testing.T) {
-	t.Parallel()
 	pool := brokenDatabase(t)
 	// Any real work between the two steps leaves a gap like this one.
 	gap := func(context.Context) error {
 		time.Sleep(rand.N(20 * time.Millisecond))
 		return nil
 	}
-	got := churn(t, pool, brokenHolder{hold.NewService(pool), pool, gap}, nil, true)
-	require.Positive(t, got.oversold, "the broken version was not caught")
-	require.Positive(t, got.doubleHeld, "the broken version was not caught")
+	oversold, doubleHeld := 0, 0
+	for attempt := 0; attempt < 3 && (oversold == 0 || doubleHeld == 0); attempt++ {
+		got := churn(t, pool, brokenHolder{hold.NewService(pool), pool, gap}, nil, true)
+		oversold += got.oversold
+		doubleHeld += got.doubleHeld
+	}
+	require.Positive(t, oversold, "the broken version was not caught")
+	require.Positive(t, doubleHeld, "the broken version was not caught")
 }
 
 func brokenDatabase(t *testing.T) *pgxpool.Pool {

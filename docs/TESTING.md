@@ -30,7 +30,7 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 9. One person buys in 20 tabs as fast as they can, with real payments, and ends up with exactly ten seats.
 10. 60 people buy and cancel 12 seats over and over, each time with two clicks, until canceled seats were sold again 100 times. Nobody gets a seat while someone else was told it is theirs, and each refund is paid once.
 
-**Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
+**Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. It has three attempts, because two people who both pay for one seat are rare on a slow machine. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
 
 Test 10 also runs against a version of canceling that looks at the status without a lock and frees the seats by their ids. All constraints are in place there, and still a second click can take the seat away from its next owner. That run must find a seat with two owners.
 
