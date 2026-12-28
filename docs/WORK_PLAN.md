@@ -36,7 +36,13 @@ End of week 1: a complete purchase works, including real sandbox payments, and t
 | **14** (3.5 h) | Terraform for AWS, written but never applied. The AWS session is [dropped](adr/0013-hosting-without-extra-cost.md). | `make test-terraform` passes without an AWS account |
 | **15** (2 h) | README with diagram and numbers, 3-minute video | Someone else can clone, run `make up seed` and buy a seat in under 10 minutes |
 
+## Second phase
+
+After day 15, a new design and the features people know from ticket sites, in nine steps with one pull request each: titles and venues above the events, the new look with a home page, films from TMDB, codes by email for signing in, orders with QR tickets, scanning at the entrance, seats side by side with a limit per person, canceling with a refund, and measuring everything again. Records 0015 to 0020 in [adr/](adr/README.md) have the decisions.
+
 ## Is it realistic?
+
+Written before day 1.
 
 It fits only if nothing slips, while learning Go at the same time. Some slipping is likely. Day 2 and day 4 are the hardest.
 

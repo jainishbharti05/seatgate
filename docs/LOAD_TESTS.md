@@ -2,7 +2,117 @@
 
 `make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
-## Day 15: the final numbers
+## With all features: the final numbers
+
+2,000 shoppers for 500 seats, on 2026-12-28, commit 64c36c8, after sign-in codes, tickets, the limit of ten seats and canceling were added. The cloud machine has 4 CPUs and 16 GB, and so has GitHub's. No seat was sold twice in any run, no request failed on our side, and every check passed.
+
+| Cloud machine | `spike` | `spike` again | `sale` |
+| --- | --- | --- | --- |
+| Seats sold | 500 | 499 | 500 |
+| Requests | 10,263 | 10,706 | 63,758 |
+| Hold seats, p50 / p95 / p99 | 2.8 / 17 / 31 ms | 3.0 / 22 / 49 ms | 3.0 / 8.3 / 14 ms |
+| Load the seat map, p50 / p95 / p99 | 3.3 / 14 / 27 ms | 4.6 / 18 / 33 ms | 2.9 / 9.7 / 19 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | 1.2 / 6.7 / 14 ms | 1.3 / 8.6 / 22 ms | 0.9 / 2.7 / 6.9 ms |
+| Held seat shown on other pages, p95 | 245 ms | 254 ms | 248 ms |
+| Slowest expired hold ended after | 996 ms | 972 ms | 989 ms |
+
+| GitHub | [`spike`](https://github.com/jainishbharti05/seatgate/actions/runs/52375020880) | [`spike` again](https://github.com/jainishbharti05/seatgate/actions/runs/52376392171) | [`sale`](https://github.com/jainishbharti05/seatgate/actions/runs/52376409435) |
+| --- | --- | --- | --- |
+| Seats sold | 500 | 499 | 500 |
+| Requests | 10,714 | 10,727 | 63,001 |
+| Hold seats, p50 / p95 / p99 | 8.7 / **160** / 289 ms | 3.8 / 84 / 177 ms | 3.8 / 11 / 22 ms |
+| Load the seat map, p50 / p95 / p99 | 75 / 517 / 630 ms | 132 / 720 / 867 ms | 3.3 / 17 / 30 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | 5.8 / 169 / 285 ms | 6.2 / 137 / 204 ms | 0.9 / 3.7 / 13 ms |
+| Held seat shown on other pages, p95 | 351 ms | 373 ms | 246 ms |
+| Slowest expired hold ended after | 990 ms | 992 ms | 930 ms |
+
+**The new features didn't slow the event page down.** To check, the code from day 15 (4896f59) and today's (64c36c8) ran in turns on the cloud machine, twice each, with an empty database every time:
+
+| `spike`, p95 | Day 15 | Today | Day 15 again | Today again |
+| --- | --- | --- | --- | --- |
+| Hold seats | 18 ms | 18 ms | 15 ms | 17 ms |
+| Load the seat map | 15 ms | 16 ms | 12 ms | 15 ms |
+
+**Without the waiting room, GitHub's machines are at their limit.** The seat map took 517 and 720 ms there at the 95th percentile, and one of the two runs missed the goal of 150 ms for holds. On day 15 a machine of the same size at GitHub gave 123 ms for the seat map. The runs in turns show no slower code, so the likely reason is a slower or busier machine, but we can't look into theirs. With the waiting room, the same tests stay fast there too.
+
+The shoppers open the page of the event directly. The home page and the page of a show were not part of any load test. The api keeps their list for 10 seconds, so many visitors at once cause one read.
+
+## Canceling: seats that are sold a second time
+
+`make load-cancel SHOPPERS=2000`, 2026-12-28, one run, commit 64c36c8. The cloud machine (Linux on x86_64, 4 CPUs, 16 GB) ran everything, including k6. 4 in 10 buyers cancel a few seconds after their booking is confirmed, and click twice. Everyone else waits for up to a minute for seats to come back.
+
+| | |
+| --- | --- |
+| Bookings confirmed, and canceled again | 520, and 207 |
+| Canceled seats that someone else bought | **195** |
+| Seats with two owners at the same time | **0** |
+| Refunds missing, paid twice or with the wrong amount | **0** |
+| Server errors | 0 of 13,139 requests |
+| Cancel a booking, p50 / p95 / p99 | 4.3 / 22 / 53 ms |
+| Hold seats, p50 / p95 / p99 | 2.4 / 18 / 43 ms |
+
+480 of 500 seats had an owner at the end. The rest came back when nobody was looking any more. An earlier run, on commit 350157d, gave the same picture: 194 canceled seats sold again, none with two owners.
+
+## Parts fail during a sale
+
+`make demo-failure` on the cloud machine, one run on 2026-12-28, commit 64c36c8. 400 shoppers want 500 seats, and 90 people a minute are let in. [TESTING.md](TESTING.md#failure-demo) says what is broken and when.
+
+| What failed | For how long | What had to work again | It did after | Bookings confirmed until then |
+| --- | --- | --- | --- | --- |
+| One of two api instances killed | 20.3 s | The event page | 0.4 s, long before the instance was back | 0 |
+| All webhooks refused | 60.1 s | Webhooks | 60.3 s, so 0.2 s after the repair | 54 |
+| Worker killed while people paid | 20.1 s | Letting people in | 21.2 s, so 1.1 s after the repair | 0 |
+| Redis killed and started again | 0.4 s | Letting people in | 1.1 s, so 0.7 s after the repair | 1 |
+
+- **All 500 seats were sold, and none twice.** All five audit queries found nothing, and the 224 bookings match the money at `fakepay` and what the shoppers were told.
+- **Without webhooks, bookings go on.** The worker asks for the state of unfinished payments. Those people waited longer: over the whole run, half of the bookings were confirmed within 2 seconds of the card being accepted, and the slowest took 31 seconds.
+- **While the worker is dead, nobody is let in and nothing is confirmed.** Both went on by themselves once it was back.
+- **The line survived the kill of Redis.** 0.3% of 23,090 requests failed in the whole run, and nobody had to give up. 15 live seat maps lost their connection and opened it again.
+
+The sale was checked every 250 ms, so the times are only that exact. A run before the last features, on commit f291782, gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery. So did the run in the [video](seatgate-demo.mp4), where one visitor in a browser took part too.
+
+## Postgres holds or Redis locks
+
+`make load-compare SHOPPERS=2000` on the cloud machine, one run each on 2026-12-28, commit 64c36c8. 2,000 shoppers want 500 seats, and a payment has 30 seconds. [ADR 0010](adr/0010-redis-lock-comparison.md) says how the Redis versions work.
+
+| Who owns a seat | Run | Seats sold | Sold twice | Paid, seat already sold | Paid too late | Hold p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **A.** Postgres holds | normal | 500 | **0** | 0 | 0 | 2.6 / 17 ms |
+| | slow payments | 365 | **0** | 0 | 23 | 2.4 / 16 ms |
+| | slow payments, Redis restart | 376 | **0** | 0 | 27 | 2.6 / 20 ms |
+| **B.** Redis locks, checked by Postgres | normal | 500 | **0** | 0 | 0 | 1.5 / 14 ms |
+| | slow payments | 500 | **0** | 147 | 0 | 1.4 / 17 ms |
+| | slow payments, Redis restart | 492 | **0** | 232 | 0 | 2.0 / 19 ms |
+| **C.** Redis locks only | normal | 499 | **0** | 0 | 0 | 1.3 / 11 ms |
+| | slow payments | 500 | **188** | 0 | 0 | 1.0 / 14 ms |
+| | slow payments, Redis restart | 500 | **414** | 0 | 0 | 2.4 / 15 ms |
+
+No request failed on our side in any run. "Paid" means that the card was accepted. The money of those people was never taken.
+
+**Redis locks are fine until something goes wrong.** In the normal runs all three look the same. When payments are slow, locks end while people are still paying, and someone else gets the same seat. When Redis restarts empty, every lock is gone at once.
+
+**The constraint in Postgres is what prevents a double sale.** B and C differ only in that. But B finds out late: 147 and 232 people had their card accepted and then got no seats, because someone else had bought them. With Postgres holds that happened to nobody.
+
+**What A costs with slow payments.** It sold fewer seats. It ends a hold when its time is over, so slow people lose their seats, and by then many of the others had stopped looking after their minute. 23 and 27 people paid in the moment after their time ran out. B and C let people pay for up to 30 seconds longer, which sells more seats here and is also why so many clash. With a shorter extra time the "slow payments" rows would look better for them. The restart rows show locks lost in the middle of the payment time, which a shorter extra time doesn't prevent.
+
+**Speed.** For a crowd that wants 500 seats, it makes no difference that these runs can show. The p95 of the same hold code in B and C is 14 and 11 ms in the normal runs, and up to 19 ms in the others, so a difference of that size is chance. Measured without HTTP, 40 callers as fast as they can, 10 seconds each:
+
+| | Holds created and released per second | Taken seats refused per second |
+| --- | --- | --- |
+| A. Postgres holds | 1,562 | 5,852 |
+| B. Redis locks, checked by Postgres | 2,233 | 131,169 |
+| C. Redis locks only | 2,025 | 134,158 |
+
+- **Redis refuses about 20 times faster,** because a request for a taken seat never reaches Postgres. That is a real advantage. We don't need it yet: the live seat map already keeps most people from asking for taken seats, and the busiest run is far below 5,852 a second.
+- **Holding a seat is also faster with Redis here,** by 30 to 40%. B and C run the same code for it and differ by 10%. On day 12, B was slower than A, so one measurement of 10 seconds doesn't say much. The Redis versions write the same rows to Postgres, because payments need them. Without those rows they would be faster.
+
+Two earlier runs gave the same picture. On day 12, before the last features, C sold 191 and 400 seats twice, and A and B none. A trial before that had 227 and 373.
+
+# Earlier runs
+
+Each of these was measured when that part was built. The code has grown since then.
+
+## Day 15: before titles, tickets and canceling
 
 2,000 shoppers for 500 seats, on 2026-12-28. The cloud machine has 4 CPUs and 16 GB. GitHub's has the same, and the run was started by hand from the "Load test" workflow. No seat was sold twice in any of them, and every check passed.
 
@@ -34,61 +144,6 @@
 | Hold seats, p50 / p95 / p99 | 3.2 / 23 / 41 ms |
 
 476 of 500 seats had an owner at the end. The rest came back when nobody was looking any more.
-
-## Day 13: parts fail during a sale
-
-`make demo-failure` on the cloud machine, one run on 2026-12-28, commit f291782. 400 shoppers want 500 seats, and 90 people a minute are let in. [TESTING.md](TESTING.md#failure-demo) says what is broken and when.
-
-| What failed | For how long | What had to work again | It did after | Bookings confirmed until then |
-| --- | --- | --- | --- | --- |
-| One of two api instances killed | 20.4 s | The event page | 0.3 s, long before the instance was back | 0 |
-| All webhooks refused | 60.2 s | Webhooks | 60.8 s, so 0.7 s after the repair | 58 |
-| Worker killed while people paid | 20.2 s | Letting people in | 21.3 s, so 1.1 s after the repair | 0 |
-| Redis killed and started again | 0.5 s | Letting people in | 1.0 s, so 0.5 s after the repair | 2 |
-
-- **All 500 seats were sold, and none twice.** All four audit queries found nothing, and the 221 bookings match the money at `fakepay` and what the shoppers were told.
-- **Without webhooks, bookings go on.** The worker asks for the state of unfinished payments. Those people waited longer: over the whole run, half of the bookings were confirmed within 2 seconds of the card being accepted, and the slowest took 22 seconds.
-- **While the worker is dead, nobody is let in and nothing is confirmed.** Both went on by themselves once it was back.
-- **The line survived the kill of Redis.** 0.2% of 23,019 requests failed in the whole run, and nobody had to give up. 13 live seat maps lost their connection and opened it again.
-
-The sale was checked every 250 ms, so the times are only that exact. An earlier run with nearly the same code gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery. So did the run in the [video](seatgate-demo.mp4), except that people were let in again 1.6 seconds after Redis was back. One visitor in a browser took part in it too, and gave the seats back.
-
-## Day 12: Postgres holds or Redis locks
-
-`make load-compare SHOPPERS=2000` on the cloud machine, one run each on 2026-12-28, commit fca391c. 2,000 shoppers want 500 seats, and a payment has 30 seconds. [ADR 0010](adr/0010-redis-lock-comparison.md) says how the Redis versions work.
-
-| Who owns a seat | Run | Seats sold | Sold twice | Paid, seat already sold | Paid too late | Hold p50 / p95 |
-| --- | --- | --- | --- | --- | --- | --- |
-| **A.** Postgres holds | normal | 500 | **0** | 0 | 0 | 3.5 / 26 ms |
-| | slow payments | 335 | **0** | 0 | 37 | 4.0 / 28 ms |
-| | slow payments, Redis restart | 365 | **0** | 0 | 19 | 3.6 / 29 ms |
-| **B.** Redis locks, checked by Postgres | normal | 500 | **0** | 0 | 0 | 2.3 / 34 ms |
-| | slow payments | 500 | **0** | 154 | 0 | 1.7 / 28 ms |
-| | slow payments, Redis restart | 486 | **0** | 224 | 0 | 3.8 / 40 ms |
-| **C.** Redis locks only | normal | 500 | **0** | 0 | 0 | 1.8 / 21 ms |
-| | slow payments | 500 | **191** | 0 | 0 | 1.8 / 27 ms |
-| | slow payments, Redis restart | 500 | **400** | 0 | 0 | 4.0 / 43 ms |
-
-No request failed on our side in any run. "Paid" means that the card was accepted. The money of those people was never taken.
-
-**Redis locks are fine until something goes wrong.** In the normal runs all three look the same. When payments are slow, locks end while people are still paying, and someone else gets the same seat. When Redis restarts empty, every lock is gone at once.
-
-**The constraint in Postgres is what prevents a double sale.** B and C differ only in that. But B finds out late: 154 and 224 people had their card accepted and then got no seats, because someone else had bought them. With Postgres holds that happened to nobody.
-
-**What A costs with slow payments.** It sold fewer seats. It ends a hold when its time is over, so slow people lose their seats, and by then many of the others had stopped looking after their minute. 37 and 19 people paid in the moment after their time ran out. B and C let people pay for up to 30 seconds longer, which sells more seats here and is also why so many clash. With a shorter extra time the "slow payments" rows would look better for them. The restart rows show locks lost in the middle of the payment time, which a shorter extra time doesn't prevent.
-
-**Speed.** For a crowd that wants 500 seats, it makes no difference that these runs can show. The p95 of the same hold code in B and C is 34 and 21 ms, so a difference of that size is chance. Measured without HTTP, 40 callers as fast as they can, 10 seconds each:
-
-| | Holds created and released per second | Taken seats refused per second |
-| --- | --- | --- |
-| A. Postgres holds | 1,482 | 5,539 |
-| B. Redis locks, checked by Postgres | 1,412 | 125,765 |
-| C. Redis locks only | 1,837 | 108,824 |
-
-- **Redis refuses about 20 times faster,** because a request for a taken seat never reaches Postgres. That is a real advantage. We don't need it yet: the live seat map already keeps most people from asking for taken seats, and the busiest run is far below 5,539 a second.
-- **Holding a seat is about as fast.** B and C run the same code for it, and still differ by 30%, so these numbers don't show a winner. The Redis versions write the same rows to Postgres, because payments need them. Without those rows they would be faster.
-
-An earlier trial with nearly the same code gave the same picture: 0 seats sold twice in A and B, and 227 and 373 in C.
 
 ## Day 8: live seat map and waiting room
 

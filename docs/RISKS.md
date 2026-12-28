@@ -18,7 +18,7 @@
 Each has a default, so none blocks the work.
 
 1. **Does the AWS account have credits?** No longer matters, because nothing runs on AWS.
-2. **Should there be a limit on seats per account for a whole event?** Now it is 6 per hold, but someone can buy 6, then 6 more. Real sites cap the total. Default: no cap, since it isn't in the feature list. It would take about an hour.
+2. **Should there be a limit on seats per account for a whole event?** Yes, ten since the second phase, see [ADR 0019](adr/0019-a-limit-per-person.md).
 3. **How much memory and how many CPU cores does the laptop have?** It decides the size of the main load test. Default: start at 2,000 users. It has 10 cores and 24 GB, and 2,000 shoppers didn't bring it to its limit.
 4. **Which Postgres version?** 18. [RDS has it](https://aws.amazon.com/about-aws/whats-new/2025/11/amazon-rds-postgresql-major-version-18) too.
 
