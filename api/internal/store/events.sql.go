@@ -182,3 +182,42 @@ func (q *Queries) SeatMap(ctx context.Context, eventID uuid.UUID) ([]SeatMapRow,
 	}
 	return items, nil
 }
+
+const seatStates = `-- name: SeatStates :many
+SELECT s.id AS seat_id,
+       (CASE WHEN h.status = 'booked' THEN 'sold'
+             WHEN h.expires_at > now() THEN 'held'
+             ELSE 'available' END)::text AS state
+FROM seats s
+LEFT JOIN seat_claims c ON c.seat_id = s.id AND c.live
+LEFT JOIN holds h ON h.id = c.hold_id
+WHERE s.event_id = $1
+ORDER BY s.id
+`
+
+type SeatStatesRow struct {
+	SeatID int64
+	State  string
+}
+
+// Only what changes during a sale, for the live seat map. The states are the
+// same as in SeatMap.
+func (q *Queries) SeatStates(ctx context.Context, eventID uuid.UUID) ([]SeatStatesRow, error) {
+	rows, err := q.db.Query(ctx, seatStates, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SeatStatesRow
+	for rows.Next() {
+		var i SeatStatesRow
+		if err := rows.Scan(&i.SeatID, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

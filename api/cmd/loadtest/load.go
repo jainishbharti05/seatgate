@@ -25,9 +25,11 @@ func (r *run) load(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, e
 	// float8 seconds, because Go's time.Duration has no matching type.
 	var release float64
 	err := pool.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM seats WHERE event_id = $1),
+		SELECT admit_per_minute, sale_starts_at > lobby_opens_at,
+		       (SELECT count(*) FROM seats WHERE event_id = $1),
 		       (SELECT coalesce(max(extract(epoch FROM closed_at - expires_at)), 0)::float8
-		        FROM holds WHERE event_id = $1 AND status = 'expired')`, eventID).Scan(&r.seats, &release)
+		        FROM holds WHERE event_id = $1 AND status = 'expired')
+		FROM events WHERE id = $1`, eventID).Scan(&r.admitPerMinute, &r.hasLobby, &r.seats, &release)
 	if err != nil {
 		return fmt.Errorf("read event: %w", err)
 	}

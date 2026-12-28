@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { forgetAdmission, getAdmission, type Place } from "./admission";
-import { api, ApiError, isUnanswered, serverNow, type Checkout, type Event, type Hold, type SeatMap, type User } from "./api";
+import { enter, forgetAdmission } from "./admission";
+import { api, ApiError, isUnanswered, serverNow, type Checkout, type Event, type Hold, type Seat, type SeatMap, type SeatStates, type User } from "./api";
+import { forgetErrand, readErrand, saveErrand, waitingPath } from "./errand";
 import { count } from "./format";
+import { watchSeats } from "./liveSeats";
 
-// Server-sent events replace this in week 2.
-const REFRESH_MS = 2000;
 const PAYMENT_POLL_MS = 1000;
 
 /** The seats are the visitor's, at least for now. */
@@ -23,23 +23,37 @@ function reasonItEnded(before: Hold, after: Hold): string | undefined {
     : "Your time ran out and the seats were released. You can pick again.";
 }
 
+/** Returns the map with these states. Rows without a change stay the same object. */
+function withStates(map: SeatMap, changes: SeatStates): SeatMap {
+  const states = new Map(changes);
+  const changed = (seat: Seat) => (states.get(seat.id) ?? seat.state) !== seat.state;
+  return {
+    ...map,
+    sections: map.sections.map((section) => ({
+      ...section,
+      rows: section.rows.map((row) =>
+        row.seats.some(changed)
+          ? { ...row, seats: row.seats.map((seat) => (changed(seat) ? { ...seat, state: states.get(seat.id)! } : seat)) }
+          : row,
+      ),
+    })),
+  };
+}
+
 /** Everything the event page knows and can do. */
 export function useBooking(eventId: string) {
   const [event, setEvent] = useState<Event>();
   const [seatMap, setSeatMap] = useState<SeatMap>();
   const [loadError, setLoadError] = useState<string>();
   const [user, setUser] = useState<User>();
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  // Someone who comes from the waiting page has already chosen seats.
+  const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set(readErrand(eventId)?.seatIds));
   const [hold, setHoldState] = useState<Hold>();
   const [checkout, setCheckout] = useState<Checkout>();
   // The card was accepted, but the server may not have heard about it yet.
   const [authorized, setAuthorized] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
-  // Set while the visitor is in the waiting room, and this ends the wait.
-  const [place, setPlace] = useState<Place>();
-  const waiting = useRef<AbortController>(undefined);
-  useEffect(() => () => waiting.current?.abort(), []);
 
   // The last attempt to hold seats, kept until the server has clearly
   // answered. Trying the same seats again then uses the same key, so an answer
@@ -59,22 +73,27 @@ export function useBooking(eventId: string) {
     else localStorage.removeItem(storageKey);
   }, [storageKey]);
 
-  // For refresh, which has to compare with the latest choice.
   const latestSelected = useRef(selected);
   latestSelected.current = selected;
+  const latestMap = useRef<SeatMap>(undefined);
 
-  const refresh = useCallback(async () => {
-    const next = await api.getSeats(eventId);
-    setSeatMap(next);
-    if (attempt.current) return; // the visitor's own request may have taken them
+  /** Takes seats out of the choice that others got first. */
+  const dropTakenSeats = useCallback(() => {
+    if (!latestMap.current || attempt.current) return; // the visitor's own request may have taken them
     const free = new Set(
-      next.sections.flatMap((s) => s.rows.flatMap((r) => r.seats.filter((x) => x.state === "available").map((x) => x.id))),
+      latestMap.current.sections.flatMap((s) => s.rows.flatMap((r) => r.seats.filter((x) => x.state === "available").map((x) => x.id))),
     );
     const gone = [...latestSelected.current].filter((id) => !free.has(id));
     if (gone.length === 0) return;
     setSelected((before) => new Set([...before].filter((id) => free.has(id))));
     setNotice(`Someone else just took ${count(gone.length, "seat")} you had chosen.`);
-  }, [eventId]);
+  }, []);
+
+  const showMap = useCallback((map: SeatMap) => {
+    latestMap.current = map;
+    setSeatMap(map);
+    dropTakenSeats();
+  }, [dropTakenSeats]);
 
   const loadHold = useCallback(async (holdId: string) => {
     try {
@@ -89,8 +108,11 @@ export function useBooking(eventId: string) {
   }, [setHold]);
 
   useEffect(() => {
-    Promise.all([api.getEvent(eventId), refresh()]).then(
-      ([loaded]) => setEvent(loaded),
+    Promise.all([api.getEvent(eventId), api.getSeats(eventId)]).then(
+      ([loaded, map]) => {
+        setEvent(loaded);
+        showMap(map);
+      },
       (error) => setLoadError(
         error instanceof ApiError && error.status === 404
           ? "This event doesn't exist."
@@ -100,23 +122,13 @@ export function useBooking(eventId: string) {
     api.getSession().then(setUser, () => {}); // not signed in is fine
     const remembered = localStorage.getItem(storageKey);
     if (remembered) loadHold(remembered).catch(() => {});
-  }, [eventId, refresh, loadHold, storageKey]);
+  }, [eventId, showMap, loadHold, storageKey]);
 
+  const mapLoaded = seatMap !== undefined;
   useEffect(() => {
-    let stopped = false;
-    let timer: number;
-    const next = () => {
-      timer = window.setTimeout(async () => {
-        if (!document.hidden) await refresh().catch(() => {}); // the next one may work
-        if (!stopped) next();
-      }, REFRESH_MS);
-    };
-    next();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [refresh]);
+    if (!mapLoaded) return;
+    return watchSeats(eventId, (changes) => showMap(withStates(latestMap.current!, changes)));
+  }, [mapLoaded, eventId, showMap]);
 
   // Another tab held or released seats.
   useEffect(() => {
@@ -142,7 +154,6 @@ export function useBooking(eventId: string) {
       if (latest && !isMine(latest)) {
         setHold(undefined);
         setNotice(reasonItEnded(hold, latest));
-        refresh().catch(() => {});
       } else if (latest && (latest.status !== hold.status || latest.booking?.status !== hold.booking?.status)) {
         setHold(latest); // which starts this effect again
       } else {
@@ -155,7 +166,7 @@ export function useBooking(eventId: string) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [hold, setHold, refresh]);
+  }, [hold, setHold]);
 
   /** Starts paying, or gets the same payment again. */
   const startCheckout = useCallback(async (current: Hold) => {
@@ -198,22 +209,15 @@ export function useBooking(eventId: string) {
     });
   }, [maxSeats]);
 
-  /** Waits in the waiting room if necessary, and returns the admission. */
-  async function admission(): Promise<string> {
-    const controller = new AbortController();
-    waiting.current = controller;
-    try {
-      return await getAdmission(eventId, setPlace, controller.signal);
-    } finally {
-      waiting.current = undefined;
-      setPlace(undefined);
-    }
-  }
-
-  async function leaveQueue() {
-    waiting.current?.abort();
-    // If this fails, the server drops the place once nobody asks for it.
-    await api.leaveQueue(eventId).catch(() => {});
+  /** Goes to the waiting page, which comes back here when it's their turn. */
+  function waitInLine() {
+    saveErrand(eventId, {
+      seatIds: [...latestSelected.current],
+      eventName: event!.name,
+      saleStartsAt: event!.sale_starts_at,
+      admitted: false,
+    });
+    location.replace(waitingPath(eventId));
   }
 
   /** Holds the selected seats, after signing in if an email is given. */
@@ -224,8 +228,9 @@ export function useBooking(eventId: string) {
     try {
       if (email !== undefined) setUser(await api.signIn(email));
       for (let firstTry = true; ; firstTry = false) {
-        const token = await admission();
-        // Read now, because others can take seats while the visitor waits.
+        const token = await enter(eventId);
+        if (token === undefined) return waitInLine();
+        // Read now, because others can take seats in the meantime.
         seatIds = [...latestSelected.current].sort((a, b) => a - b);
         if (seatIds.length === 0) {
           setNotice("It's your turn. The seats you had chosen are gone, so pick others.");
@@ -246,7 +251,6 @@ export function useBooking(eventId: string) {
       attempt.current = undefined;
       setSelected(new Set());
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return; // left the queue
       if (isUnanswered(error)) {
         setNotice("The server didn't answer. Try again, you won't hold the seats twice.");
         return;
@@ -266,9 +270,19 @@ export function useBooking(eventId: string) {
       }
     } finally {
       setBusy(false);
-      refresh().catch(() => {});
+      dropTakenSeats();
     }
   }
+
+  // Someone just came back from the waiting page. Once is enough: if it fails,
+  // they see why and can try again.
+  const ready = event !== undefined && mapLoaded;
+  useEffect(() => {
+    if (!ready) return;
+    const errand = readErrand(eventId);
+    forgetErrand(eventId);
+    if (errand?.admitted) void holdSeats();
+  }, [ready, eventId]);
 
   async function release() {
     if (!hold) return;
@@ -286,7 +300,6 @@ export function useBooking(eventId: string) {
       setNotice("The seats could not be released. Try again, or let the timer run out.");
     } finally {
       setBusy(false);
-      refresh().catch(() => {});
     }
   }
 
@@ -305,8 +318,8 @@ export function useBooking(eventId: string) {
   }
 
   return {
-    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy, place,
-    toggle, holdSeats, leaveQueue, release, signOut,
+    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy,
+    toggle, holdSeats, release, signOut,
     pay: () => hold && startCheckout(hold),
     onAuthorized: useCallback(() => setAuthorized(true), []),
     buyMore: () => setHold(undefined),

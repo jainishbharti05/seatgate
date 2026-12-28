@@ -7,6 +7,7 @@ export type Event = {
   name: string;
   venue: string;
   starts_at: string;
+  sale_starts_at: string;
   max_seats_per_hold: number;
 };
 
@@ -18,6 +19,9 @@ export type Section = {
   price_cents: number;
   rows: { label: string; seats: Seat[] }[];
 };
+
+/** Pairs of a seat's id and its state, as the live seat map sends them. */
+export type SeatStates = [seatId: number, state: Seat["state"]][];
 
 export type SeatMap = { event_id: string; sections: Section[] };
 
@@ -117,6 +121,9 @@ function learnServerTime(response: Response) {
 export const serverNow = () => Date.now() + serverAheadMs;
 
 const id = encodeURIComponent;
+
+/** For an EventSource, which makes its own requests. */
+export const seatStreamUrl = (eventId: string) => `/api/events/${id(eventId)}/seats/stream`;
 
 export const api = {
   getSession: () => request<User>("GET", "/session"),

@@ -4,8 +4,9 @@ import { deleteEvents, newEvent } from "./database";
 test.afterEach(deleteEvents);
 
 /** Opens the event in a separate browser profile, with its own cookies. */
-async function open(browser: Browser, eventId: string): Promise<Page> {
+async function open(browser: Browser, eventId: string, prepare?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
+  await prepare?.(page);
   await page.goto(`/events/${eventId}`);
   await expect(seat(page, 1)).toBeVisible();
   return page;
@@ -25,11 +26,12 @@ async function holdSeats(page: Page, ...seats: number[]) {
 
 test("a seat held in one browser is refused in the other until the timer ends", async ({ browser }) => {
   const eventId = newEvent(8);
-  const [first, second] = await Promise.all([open(browser, eventId), open(browser, eventId)]);
-
-  // The second browser stops hearing about changes, so it still shows the
-  // seat as free and really asks the server for it.
-  await second.route("**/seats", (route) => route.abort());
+  // The second browser doesn't hear about changes, so it still shows the seat
+  // as free and really asks the server for it.
+  const [first, second] = await Promise.all([
+    open(browser, eventId),
+    open(browser, eventId, (page) => page.route("**/seats/stream", (route) => route.abort())),
+  ]);
   await holdSeats(first, 4, 5);
   await expect(heldByMe(first, 4)).toBeVisible();
   await expect(first.getByRole("timer")).toHaveText(/^0:0\d$/);
@@ -37,7 +39,7 @@ test("a seat held in one browser is refused in the other until the timer ends", 
   await expect(second.getByRole("status")).toContainText("just taken");
   await expect(heldByMe(second, 4)).toHaveCount(0);
 
-  await second.unroute("**/seats");
+  await second.unroute("**/seats/stream");
   await expect(taken(second, 4)).toBeVisible();
   await expect(taken(second, 4)).toBeDisabled();
 
@@ -47,6 +49,45 @@ test("a seat held in one browser is refused in the other until the timer ends", 
   await holdSeats(second, 4);
   await expect(heldByMe(second, 4)).toBeVisible();
   await expect(taken(first, 4)).toBeVisible();
+});
+
+/** Calls back in the page at the moment that the seat is shown as taken. */
+const takenAt = (page: Page, n: number) =>
+  page.evaluate((label) => new Promise<number>((resolve) => {
+    const look = () => document.querySelector(`[aria-label="${label}"]`) ? resolve(Date.now()) : requestAnimationFrame(look);
+    look();
+  }), `Seat ${n}, taken`);
+
+test("a second browser sees a held seat within half a second", async ({ browser }) => {
+  const eventId = newEvent(300);
+  const [first, second] = await Promise.all([open(browser, eventId), open(browser, eventId)]);
+  await holdSeats(first, 1); // signs in, and warms everything up
+  await expect(taken(second, 1)).toBeVisible();
+  await first.getByRole("button", { name: "Release seats" }).click();
+  await expect(seat(first, 2)).toBeEnabled();
+
+  await seat(first, 2).click();
+  const seen = takenAt(second, 2);
+  const answered = first.waitForResponse((r) => r.url().endsWith("/holds") && r.status() === 201);
+  await first.getByRole("button", { name: "Hold 1 seat" }).click();
+  const { startTime, responseStart } = (await answered).request().timing();
+  const delay = (await seen) - (startTime + responseStart);
+  console.log(`seen after ${Math.round(delay)} ms`);
+  expect(delay).toBeLessThan(500);
+});
+
+test("the seat map connects again after a lost connection", async ({ browser }) => {
+  const eventId = newEvent(300);
+  let refused = 0;
+  const [first, second] = await Promise.all([
+    open(browser, eventId),
+    open(browser, eventId, (page) =>
+      // A complete answer that isn't a stream, as from nginx without an api.
+      page.route("**/seats/stream", (route) => (++refused <= 2 ? route.fulfill({ status: 502 }) : route.continue()))),
+  ]);
+  await holdSeats(first, 6);
+  await expect(taken(second, 6)).toBeVisible({ timeout: 10_000 });
+  expect(refused).toBe(3);
 });
 
 test("a hold survives a reload, and releasing it frees the seats for others", async ({ browser }) => {

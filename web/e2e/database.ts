@@ -33,6 +33,19 @@ export function setRate(eventId: string, admitPerMinute: number) {
   sql(`UPDATE events SET admit_per_minute = ${admitPerMinute} WHERE id = '${eventId}'`);
 }
 
+/** Holds a seat for someone else, without going through the page. */
+export function takeSeat(eventId: string, seat: number) {
+  sql(`
+    WITH person AS (
+      INSERT INTO users (email) VALUES (gen_random_uuid() || '@example.com') RETURNING id
+    ), hold AS (
+      INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
+      SELECT '${eventId}', id, 'active', 5000, now() + interval '1 hour' FROM person RETURNING id
+    )
+    INSERT INTO seat_claims (hold_id, seat_id)
+    SELECT hold.id, seats.id FROM hold, seats WHERE event_id = '${eventId}' AND seat_number = ${seat}`);
+}
+
 /** Removes them again, because they are in the local development database. */
 export function deleteEvents() {
   for (const id of events.splice(0)) {

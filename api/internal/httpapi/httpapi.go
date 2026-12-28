@@ -15,6 +15,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
+	"github.com/jainishbharti05/seatgate/api/internal/seatmap"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -62,10 +63,15 @@ type Admissions interface {
 	CheckAdmission(token string, eventID, userID uuid.UUID) error
 }
 
+type Seats interface {
+	Watch(ctx context.Context, eventID uuid.UUID) (*seatmap.Viewer, error)
+}
+
 // Deps is everything the handlers use.
 type Deps struct {
 	Logger   *slog.Logger
 	Events   Events
+	Seats    Seats
 	Holds    Holds
 	Payments Payments
 	Webhooks Webhooks
@@ -121,6 +127,8 @@ func New(deps Deps) http.Handler {
 			r.Post("/holds/{hold_id}/checkout", s.startCheckout)
 		})
 	})
+	// Outside the group above, because it has no time limit.
+	r.With(s.refuseOtherSites, limitBody).Get("/api/events/{event_id}/seats/stream", s.streamSeats)
 	// Stripe has no session. It proves itself with a signature on the body.
 	r.With(withTimeout(requestTimeout), limitBody).Post("/webhooks/stripe", s.stripeWebhook)
 	return r

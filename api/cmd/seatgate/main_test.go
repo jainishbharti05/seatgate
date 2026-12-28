@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
@@ -121,4 +124,57 @@ func TestServeFinishesRequestsInProgressBeforeStopping(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "done", string(body))
 	require.NoError(t, <-served)
+}
+
+// Requests end after 5 seconds and the server stops reading after 10, but a page
+// stays open for as long as someone looks at it. A shutdown must not wait for it.
+func TestTheLiveSeatMapOutlastsTheTimeoutsAndEndsOnShutdown(t *testing.T) {
+	t.Parallel()
+	pool := testdb.OwnPool(t)
+	eventID, seats := testdb.NewEvent(t, pool, 300, 600, 1)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // the api takes the port that was free
+	getenv := func(name string) string {
+		return map[string]string{
+			"DATABASE_URL": pool.Config().ConnString(), "REDIS_URL": testdb.RedisURL(t), "HTTP_ADDR": addr,
+			"SESSION_KEY": "a key that only this test uses...", "TOKEN_KEY": "a key that only this test uses...",
+			"STRIPE_SECRET_KEY": "sk_test_unused", "STRIPE_WEBHOOK_SECRET": "unused", "STRIPE_API_BASE": "http://127.0.0.1:1",
+		}[name]
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	stopped := make(chan error, 1)
+	go func() { stopped <- run(ctx, []string{"api"}, getenv, io.Discard) }()
+
+	var res *http.Response
+	require.Eventually(t, func() (ok bool) {
+		var err error
+		res, err = http.Get("http://" + addr + "/api/events/" + eventID.String() + "/seats/stream")
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond)
+	defer res.Body.Close()
+	lines := bufio.NewScanner(res.Body)
+	readUntil := func(prefix string) {
+		for lines.Scan() {
+			if strings.HasPrefix(lines.Text(), prefix) {
+				return
+			}
+		}
+		t.Fatalf("the stream ended before %q: %v", prefix, lines.Err())
+	}
+	readUntil("event: snapshot")
+	time.Sleep(11 * time.Second)
+	_, err = hold.NewService(pool).Create(t.Context(), eventID, testdb.NewUsers(t, pool, 1)[0], seats)
+	require.NoError(t, err)
+	readUntil("event: delta")
+
+	stop()
+	select {
+	case err := <-stopped:
+		require.NoError(t, err)
+	case <-time.After(shutdownTimeout / 2):
+		t.Fatal("the shutdown waits for the stream")
+	}
 }

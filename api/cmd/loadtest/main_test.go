@@ -21,25 +21,30 @@ import (
 )
 
 const metrics = `{"state":{"testRunDurationMs":61000},"metrics":{
-	"server_errors":{"values":{"rate":0}},
-	"http_reqs":{"values":{"count":1200,"rate":20}},
+	"server_errors":{"values":{"rate":0,"passes":0,"fails":1200}},
 	"hold_ms":{"values":{"med":4,"p(95)":21.5,"p(99)":40,"max":55,"count":9}}}}`
 
 func TestEventAndCheck(t *testing.T) {
 	pool := testdb.OwnPool(t)
 	payments := httptest.NewServer(fakepay.New(fakepay.Config{}))
 	defer payments.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"pages":7,"compared":1,"delay_ms":{"p(95)":123.4,"count":50}}`)
+	}))
+	defer live.Close()
 	getenv := func(name string) string {
 		return map[string]string{
 			"DATABASE_URL": pool.Config().ConnString(), "STRIPE_SECRET_KEY": "sk_test_unused",
-			"STRIPE_API_BASE": payments.URL, "MACHINE": "a test machine", "COMMIT": "abc1234",
+			"STRIPE_API_BASE": payments.URL, "PAGES_URL": live.URL, "MACHINE": "a test machine", "COMMIT": "abc1234",
 		}[name]
 	}
 
 	var out bytes.Buffer
-	require.NoError(t, execute(t.Context(), []string{"event"}, getenv, &out))
+	require.NoError(t, execute(t.Context(), []string{"event", "sale"}, getenv, &out))
 	eventID, err := uuid.Parse(strings.TrimSpace(out.String()))
 	require.NoError(t, err)
+	lobby := testdb.QueryOne[int](t, pool, `SELECT extract(epoch FROM sale_starts_at - now())::int FROM events WHERE id = $1`, eventID)
+	require.InDelta(t, 30, lobby, 5)
 	seats := testdb.QueryOne[[]int64](t, pool, `SELECT array_agg(id ORDER BY id) FROM seats WHERE event_id = $1`, eventID)
 	require.Len(t, seats, 500)
 
@@ -49,7 +54,7 @@ func TestEventAndCheck(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(metrics), 0o600))
 	report := func(seat int64) (string, error) {
-		line := fmt.Sprintf(`{"shopper":1,"outcome":"confirmed","hold_id":"%s","seat_ids":[%d,%d]}`, holdID, seats[0], seat)
+		line := fmt.Sprintf(`{"shopper":1,"outcome":"confirmed","hold_id":"%s","seat_ids":[%d,%d],"waited":true}`, holdID, seats[0], seat)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "shoppers.jsonl"), []byte(line+"\n"), 0o600))
 		var out bytes.Buffer
 		err := execute(t.Context(), []string{"check", eventID.String(), "1", dir}, getenv, &out)
@@ -60,6 +65,7 @@ func TestEventAndCheck(t *testing.T) {
 	require.NoError(t, err, text)
 	require.Contains(t, text, "2 of 500 seats")
 	require.Contains(t, text, "21.5")
+	require.Contains(t, text, "123.4")
 	require.Contains(t, text, "a test machine")
 	require.Contains(t, text, "abc1234")
 	require.NotContains(t, text, "FAIL")
