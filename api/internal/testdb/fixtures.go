@@ -26,13 +26,14 @@ func NewTitleAndVenue(t *testing.T, pool *pgxpool.Pool) (titleID, venueID uuid.U
 	return titleID, venueID
 }
 
-// NewEvent creates an event with one row of seats and returns the seat ids.
+// NewEvent creates an event with one row of seats and returns the seat ids. It is
+// far enough away that its bookings can still be canceled.
 func NewEvent(t *testing.T, pool *pgxpool.Pool, holdSeconds, paymentSeconds, seats int) (uuid.UUID, []int64) {
 	t.Helper()
 	titleID, venueID := NewTitleAndVenue(t, pool)
 	eventID := QueryOne[uuid.UUID](t, pool, `
 		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-		VALUES ($1, $2, now() + interval '1 day', now(), now(), 100, $3, $4) RETURNING id`, titleID, venueID, holdSeconds, paymentSeconds)
+		VALUES ($1, $2, now() + interval '2 days', now(), now(), 100, $3, $4) RETURNING id`, titleID, venueID, holdSeconds, paymentSeconds)
 	seatIDs := QueryOne[[]int64](t, pool, `
 		WITH section AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

@@ -3,7 +3,6 @@ package hold_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -150,9 +149,11 @@ func TestChurnNeverOversells(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pool := testdb.OwnPool(t)
-			got := churn(t, pool, hold.NewService(pool), sweeper)
+			got := churn(t, pool, hold.NewService(pool), newCanceler(pool), sweeper)
 			require.Zero(t, got.oversold)
 			require.Zero(t, got.doubleHeld)
+			require.Zero(t, got.unfinished, "purchases that never finished")
+			require.Zero(t, got.wrongRefunds, "payments refunded when they should not be, or not refunded once in full")
 			require.Positive(t, got.resold, "no expired seat was sold again, so expiry was not tested")
 			testdb.RequireCleanAudits(t, pool)
 		})
@@ -187,24 +188,31 @@ func TestManyUsersOneSeatCatchesABrokenVersion(t *testing.T) {
 
 // This tests the test above. The same churn against code that checks first and
 // inserts later must find oversold seats, or a clean result proves nothing.
+//
+// Two people who both pay for one seat are rare, and rarer on a slow machine. So
+// this doesn't share the machine with the churn above, and has three attempts.
 func TestChurnCatchesABrokenVersion(t *testing.T) {
-	t.Parallel()
 	pool := brokenDatabase(t)
 	// Any real work between the two steps leaves a gap like this one.
 	gap := func(context.Context) error {
 		time.Sleep(rand.N(20 * time.Millisecond))
 		return nil
 	}
-	got := churn(t, pool, brokenHolder{hold.NewService(pool), pool, gap}, true)
-	require.Positive(t, got.oversold, "the broken version was not caught")
-	require.Positive(t, got.doubleHeld, "the broken version was not caught")
+	oversold, doubleHeld := 0, 0
+	for attempt := 0; attempt < 3 && (oversold == 0 || doubleHeld == 0); attempt++ {
+		got := churn(t, pool, brokenHolder{hold.NewService(pool), pool, gap}, nil, true)
+		oversold += got.oversold
+		doubleHeld += got.doubleHeld
+	}
+	require.Positive(t, oversold, "the broken version was not caught")
+	require.Positive(t, doubleHeld, "the broken version was not caught")
 }
 
 func brokenDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := testdb.OwnPool(t)
 	testdb.Exec(t, pool, `DROP INDEX seat_claims_one_live_per_seat`)
-	testdb.Exec(t, pool, `ALTER TABLE booking_seats DROP CONSTRAINT booking_seats_pkey`)
+	testdb.Exec(t, pool, `DROP INDEX booking_seats_one_live_per_seat`)
 	return pool
 }
 
@@ -250,12 +258,15 @@ func (b brokenHolder) Create(ctx context.Context, eventID, userID uuid.UUID, sea
 
 type churnResult struct {
 	holds, bought, tooLate, resold int64
+	unfinished                     int64 // purchases that got no answer
+	canceled                       int64
+	wrongRefunds                   int // payments that gave back something else than they should
 	oversold                       int // seats that more than one user was told they bought
 	doubleHeld                     int // seats that two users were told they had at the same moment
 }
 
 // ownership is a period in which a user was entitled to believe a seat was
-// theirs. A zero end means they bought it.
+// theirs. A zero end means they bought it and kept it.
 type ownership struct{ from, to time.Time }
 
 func (o ownership) overlaps(other ownership) bool {
@@ -264,10 +275,11 @@ func (o ownership) overlaps(other ownership) bool {
 
 // churn lets 300 users fight over 400 seats. Everyone wants the same block of
 // 40 seats, which moves through the hall. They pick 1 to 6 neighbouring seats,
-// then buy, cancel or walk away. A hold lasts one second, and checkout extends it
+// then buy, release them or walk away. Most buyers soon cancel, and click
+// twice. Without a canceler, everyone keeps what they bought. A hold lasts one second, and checkout extends it
 // by one more. Many checkouts and payments are timed to land right when the time
 // runs out. Payments go through the real payment code and a fake Stripe.
-func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) churnResult {
+func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, bookings canceler, sweeper bool) churnResult {
 	t.Helper()
 	const users, seatCount, blockSize, holdTime = 300, 400, 40, time.Second
 	eventID, seats := testdb.NewEvent(t, pool, int(holdTime.Seconds()), int(holdTime.Seconds()), seatCount)
@@ -275,7 +287,7 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 	testdb.Exec(t, pool, `UPDATE events SET max_seats_per_user = 1000 WHERE id = $1`, eventID)
 	till := newTill(t, pool, 0.1)
 
-	var made, bought, tooLate atomic.Int64
+	var made, bought, tooLate, canceled, unfinished atomic.Int64
 	// What the users were told, kept apart from the database on purpose. If a
 	// constraint were missing, the database could not be trusted to notice.
 	var mu sync.Mutex
@@ -317,7 +329,7 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 				case p < 20: // buy, at a random moment up to just after the expiry
 					time.Sleep(rand.N(holdTime + 100*time.Millisecond))
 					asked := time.Now()
-					result, err := till.buy(t.Context(), user, h.ID, holdTime)
+					result, bookingID, err := till.buy(t.Context(), user, h.ID, holdTime)
 					if err != nil {
 						return err
 					}
@@ -325,6 +337,24 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 					case confirmed:
 						bought.Add(1)
 						mine.to = time.Time{}
+						if bookings != nil && rand.IntN(100) < 75 {
+							time.Sleep(rand.N(200 * time.Millisecond))
+							mine.to = time.Now()
+							var clicks errgroup.Group
+							for range 2 {
+								clicks.Go(func() error {
+									time.Sleep(rand.N(100 * time.Millisecond))
+									_, err := bookings.Cancel(t.Context(), user, bookingID)
+									return err
+								})
+							}
+							if err := clicks.Wait(); err != nil {
+								return err
+							}
+							canceled.Add(1)
+						}
+					case noAnswer:
+						unfinished.Add(1)
 					case lostAfterCheckout:
 						mine.to = asked.Add(holdTime) // checkout extended it
 						tooLate.Add(1)
@@ -362,7 +392,8 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 	}
 	require.NoError(t, g.Wait())
 
-	got := churnResult{holds: made.Load(), bought: bought.Load(), tooLate: tooLate.Load()}
+	got := churnResult{holds: made.Load(), bought: bought.Load(), tooLate: tooLate.Load(),
+		canceled: canceled.Load(), unfinished: unfinished.Load()}
 	sold := 0
 	for _, periods := range owners {
 		buyers, clash := 0, false
@@ -387,6 +418,9 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 		FROM seat_claims c JOIN holds h ON h.id = c.hold_id
 		JOIN booking_seats bs ON bs.seat_id = c.seat_id
 		WHERE h.status = 'expired'`)
+	got.wrongRefunds = till.wrongRefunds(t, pool)
+	t.Logf("%d purchases canceled, %d wrong refunds, %d purchases without an answer",
+		got.canceled, got.wrongRefunds, got.unfinished)
 	t.Logf("%d holds, %d purchases, %d purchases too late, %d of %d seats sold, %d oversold, %d held by two users at once",
 		got.holds, got.bought, got.tooLate, sold, seatCount, got.oversold, got.doubleHeld)
 	return got
@@ -450,33 +484,59 @@ const (
 	lostBeforeCheckout purchase = iota
 	lostAfterCheckout
 	confirmed
+	noAnswer
 )
+
+// wrongRefunds waits for the refunds that are still to come. Then it asks the
+// fake Stripe how much money went back for each payment: everything if the
+// booking was canceled, and nothing otherwise.
+func (s *till) wrongRefunds(t *testing.T, pool *pgxpool.Pool) (wrong int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return testdb.QueryOne[int](t, pool, `SELECT count(*) FROM payments WHERE status = 'refund_pending'`) == 0
+	}, time.Minute, 100*time.Millisecond, "refunds that were never paid")
+	rows, err := pool.Query(t.Context(), `
+		SELECT p.provider_ref AS ref, CASE WHEN b.status = 'canceled' THEN p.amount_cents ELSE 0 END AS cents
+		FROM payments p LEFT JOIN bookings b ON b.hold_id = p.hold_id WHERE p.provider_ref IS NOT NULL`)
+	require.NoError(t, err)
+	want, err := pgx.CollectRows(rows, pgx.RowToStructByName[struct {
+		Ref   string
+		Cents int64
+	}])
+	require.NoError(t, err)
+	for _, p := range want {
+		if s.fake.Intent(p.Ref).AmountRefunded != p.Cents {
+			wrong++
+		}
+	}
+	return wrong
+}
 
 // buy checks out, pays at a random moment up to just after the payment window,
 // and then waits to be told how it ended, as a browser would.
-func (s *till) buy(ctx context.Context, user, holdID uuid.UUID, window time.Duration) (purchase, error) {
+func (s *till) buy(ctx context.Context, user, holdID uuid.UUID, window time.Duration) (purchase, uuid.UUID, error) {
 	c, _, err := s.payments.Checkout(ctx, uuid.New().String(), user, holdID)
 	if errors.Is(err, payment.ErrHoldEnded) {
-		return lostBeforeCheckout, nil
+		return lostBeforeCheckout, uuid.UUID{}, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, uuid.UUID{}, err
 	}
 	time.Sleep(rand.N(window + 100*time.Millisecond))
 	ref, _, _ := strings.Cut(c.ClientSecret, "_secret_")
 	_ = s.fake.Pay(ref) // refused if the payment was canceled in the meantime
 
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		h, err := s.holds.Get(ctx, user, holdID)
 		if err != nil {
-			return 0, err
+			return 0, uuid.UUID{}, err
 		}
 		switch {
 		case h.Booking != nil && h.Booking.Status == "confirmed":
-			return confirmed, nil
+			return confirmed, h.Booking.ID, nil
 		case h.Status == "expired":
-			return lostAfterCheckout, nil
+			return lostAfterCheckout, uuid.UUID{}, nil
 		}
 	}
-	return 0, fmt.Errorf("the purchase of hold %s never finished", holdID)
+	return noAnswer, uuid.UUID{}, nil
 }

@@ -50,6 +50,8 @@ jobs:
       # Small, because they only show that the load tests themselves work.
       - run: make load-spike SHOPPERS=200
       - run: make load-sale SHOPPERS=200
+      # More people than seats, or nobody wants the ones that are canceled.
+      - run: make load-cancel SHOPPERS=400
       - run: make load-limits
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs

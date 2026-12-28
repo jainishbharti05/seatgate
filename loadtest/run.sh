@@ -1,10 +1,11 @@
 #!/bin/sh
 # Runs one load test: `make load-spike SHOPPERS=500`, `make load-sale`,
-# `make load-limits` or `make demo-failure`. It needs only Docker.
+# `make load-cancel`, `make load-limits` or `make demo-failure`. It needs only Docker.
 set -eu
 cd "$(dirname "$0")/.."
 scenario=$1
 script=$scenario check=check
+[ "$scenario" != cancel ] || check=cancel
 # COMPOSE comes from the Makefile.
 compose="$COMPOSE -f deploy/compose.load.yaml"
 results=loadtest/results/$scenario
@@ -76,7 +77,7 @@ else
     echo "$SHOPPERS shoppers want 500 seats. This takes 2 to 4 minutes."
 fi
 # As the current user, so the files in results/ belong to you.
-$compose run --rm --no-deps -T --user "$(id -u):$(id -g)" -e SHOPPERS="$SHOPPERS" -e EVENT_ID="$event" \
+$compose run --rm --no-deps -T --user "$(id -u):$(id -g)" -e SHOPPERS="$SHOPPERS" -e EVENT_ID="$event" -e SCENARIO="$scenario" \
     k6 run --quiet --log-format raw --console-output /results/shoppers.jsonl "/scripts/$script.js"
 if [ "$scenario" = failure ]; then
     wait "$breaking" || { echo "loadtest/break.sh failed" >&2; exit 1; }

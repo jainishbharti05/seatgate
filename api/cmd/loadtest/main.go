@@ -43,7 +43,7 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	usage := errors.New("usage: loadtest event spike|sale|limits|compare|failure | loadtest pages|watch EVENT_ID | loadtest check|record|failure EVENT_ID SHOPPERS RESULTS_FOLDER | loadtest compare SHOPPERS RESULTS_FOLDER")
+	usage := errors.New("usage: loadtest event spike|sale|cancel|limits|compare|failure | loadtest pages|watch EVENT_ID | loadtest check|cancel|record|failure EVENT_ID SHOPPERS RESULTS_FOLDER | loadtest compare SHOPPERS RESULTS_FOLDER")
 	if len(args) == 0 {
 		return usage
 	}
@@ -93,7 +93,7 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 		defer rdb.Close()
 		room := waitroom.NewRoom(rdb, pool, nil, slog.New(slog.DiscardHandler)) // only to count people
 		return serveWatch(ctx, newWatcher(pool, room, eventID, getenv("API_URL"), out))
-	case (args[0] == "check" || args[0] == "record" || args[0] == "failure") && len(args) == 4:
+	case (args[0] == "check" || args[0] == "cancel" || args[0] == "record" || args[0] == "failure") && len(args) == 4:
 		eventID, err := uuid.Parse(args[1])
 		if err != nil {
 			return fmt.Errorf("event id: %w", err)
@@ -106,6 +106,7 @@ func execute(ctx context.Context, args []string, getenv func(string) string, out
 		if err != nil {
 			return err
 		}
+		r.canceling = args[0] == "cancel"
 		if args[0] == "record" { // one run of a comparison, which can fail on purpose
 			return json.NewEncoder(out).Encode(newCompareRow(r, k6))
 		}
@@ -166,6 +167,7 @@ type sale struct {
 var sales = map[string]sale{
 	"spike":  {0, 100_000, 60},             // no limit in practice
 	"sale":   {30 * time.Second, 1500, 60}, // time for everyone to arrive before it opens
+	"cancel": {0, 100_000, 60},             // like spike, but many cancel, see loadtest/cancel.js
 	"limits": {0, 100_000, 60},
 	// Payments time out while others still look for seats, see SLOW_PAYMENTS in
 	// loadtest/shopper.js.
@@ -174,8 +176,9 @@ var sales = map[string]sale{
 	"failure": {30 * time.Second, 90, 60},
 }
 
-// createEvent adds an event with 500 seats. Holds are short, so
-// abandoned seats come back while the shoppers are still there.
+// createEvent adds an event with 500 seats. Holds are short, so abandoned seats
+// come back while the shoppers are still there. It starts late enough that
+// bookings can be canceled.
 func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID, err error) {
 	err = pool.QueryRow(ctx, `
 		WITH title AS (
@@ -186,7 +189,7 @@ func createEvent(ctx context.Context, pool *pgxpool.Pool, s sale) (id uuid.UUID,
 			ON CONFLICT (lower(city), lower(name)) DO UPDATE SET name = venues.name RETURNING id
 		), event AS (
 			INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-			SELECT title.id, venue.id, now() + interval '1 day', now(), now() + $1, $2, 20, $3 FROM title, venue
+			SELECT title.id, venue.id, now() + interval '2 days', now(), now() + $1, $2, 20, $3 FROM title, venue
 			RETURNING id
 		), new_sections AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

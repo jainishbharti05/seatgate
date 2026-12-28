@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
-import { buyTwoSeats } from "./buy";
-import { deleteEvents, newEvent } from "./database";
+import { booked, buyTwoSeats, holdTwoSeats, payButton, soon } from "./buy";
+import { deleteEvents, newEvent, startIn, useFirstTicket } from "./database";
 import { askForCode, codeField, codeFor, mailTo } from "./signIn";
 
 test.afterEach(deleteEvents);
@@ -113,6 +113,54 @@ test("orders are sorted by date, and say when something is over or was not paid"
   await page.getByRole("link", { name: "Paying" }).click();
   await expect(page.getByRole("status")).toContainText("being confirmed");
   await expect(tickets(page)).toContainText("0123 4567 89AB CDEF", { timeout: 10_000 });
+});
+
+test("someone cancels an order, gets the money back, and someone else can have the seats", async ({ page, browser }) => {
+  const eventId = newEvent(300);
+  await holdTwoSeats(page, eventId);
+  await expect(page.getByText("You can cancel the whole order until")).toBeVisible();
+  await page.getByRole("button", { name: "Go to payment" }).click();
+  await payButton(page).click();
+  await expect(booked(page)).toBeVisible(soon);
+  await page.getByRole("link", { name: "Show your tickets" }).click();
+
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(`/events/${eventId}`);
+  const seat = other.getByRole("button", { name: "Seat 1", exact: true });
+  await expect(seat).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Cancel this order" }).click();
+  await expect(page.getByRole("heading", { name: "Cancel all 2 seats?" })).toBeFocused();
+  await page.getByRole("button", { name: "Keep my tickets" }).click();
+  await expect(tickets(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Cancel this order" }).click();
+  await page.getByRole("button", { name: "Cancel the order" }).click();
+
+  const cancelled = page.getByRole("article", { name: "Cancelled order" });
+  await expect(cancelled).toContainText("Floor, row A, seats 1 and 2");
+  await expect(cancelled).toContainText("Refunded$100.00", soon); // the page finds out by itself
+  await expect(tickets(page)).toHaveCount(1);
+  await expect(page.locator(".qr")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await seat.click(); // on a page that was open all the time
+  await page.getByRole("link", { name: "All your orders" }).click();
+  await expect(page.getByRole("link", { name: "2 seats" })).toContainText("Cancelled");
+});
+
+test("an order that can't be cancelled says why", async ({ page }) => {
+  const eventId = newEvent(300);
+  await buyTwoSeats(page, eventId);
+  await page.getByRole("link", { name: "Show your tickets" }).click();
+  await page.getByRole("button", { name: "Cancel this order" }).click();
+  useFirstTicket(eventId); // while they think about it
+  await page.getByRole("button", { name: "Cancel the order" }).click();
+  await expect(page.getByRole("alert")).toContainText("A ticket from this order was already used");
+  await expect(tickets(page)).toHaveCount(2);
+
+  startIn(eventId, 23);
+  await page.reload();
+  await expect(page.getByText("This order could be cancelled until")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel this order" })).toHaveCount(0);
 });
 
 test("a server that doesn't answer is not the end", async ({ page }) => {

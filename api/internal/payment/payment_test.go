@@ -179,7 +179,7 @@ func (s *shop) requireSold(h hold.Hold) {
 	pi := s.fake.Intent(s.ref(h))
 	require.Equal(s.t, "succeeded", pi.Status)
 	require.EqualValues(s.t, h.TotalCents, pi.AmountReceived)
-	require.False(s.t, pi.Refunded)
+	require.Zero(s.t, pi.AmountRefunded)
 	require.Len(s.t, s.letters(succeeded), 1, "captures")
 	testdb.RequireCleanAudits(s.t, s.pool)
 }
@@ -712,7 +712,7 @@ func TestMoneyTakenWithoutABookingIsRefunded(t *testing.T) {
 	s.later()
 	s.work()
 	require.Equal(t, [3]string{"released", "none", "refunded"}, s.state(h))
-	require.True(t, s.fake.Intent(ref).Refunded)
+	require.Positive(t, s.fake.Intent(ref).AmountRefunded)
 }
 
 // --- Webhook inbox ---

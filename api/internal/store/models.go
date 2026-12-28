@@ -18,11 +18,13 @@ type Booking struct {
 	Status     string
 	TotalCents int64
 	CreatedAt  time.Time
+	CanceledAt *time.Time
 }
 
 type BookingSeat struct {
 	SeatID    int64
 	BookingID uuid.UUID
+	Live      bool
 }
 
 type Email struct {

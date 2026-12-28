@@ -7,7 +7,7 @@ on:
       test:
         description: Which test
         type: choice
-        options: [load-sale, load-spike, demo-failure, load-compare]
+        options: [load-sale, load-spike, load-cancel, demo-failure, load-compare]
         default: load-sale
       shoppers:
         description: How many shoppers. Empty means 2000, or 400 for demo-failure.

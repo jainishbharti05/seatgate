@@ -13,9 +13,9 @@ import (
 
 const auditBookingMismatch = `-- name: AuditBookingMismatch :many
 SELECT b.id, b.hold_id
-FROM bookings b
-WHERE b.status IN ('pending_capture', 'confirmed')
-  AND (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id)
+FROM bookings b JOIN holds h ON h.id = b.hold_id
+WHERE (b.status IN ('pending_capture', 'confirmed')) <> (h.status = 'booked')
+   OR (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id AND bs.live)
    <> (SELECT count(*) FROM seat_claims c WHERE c.hold_id = b.hold_id AND c.live)
 `
 
@@ -24,6 +24,7 @@ type AuditBookingMismatchRow struct {
 	HoldID uuid.UUID
 }
 
+// A booking has the seats of its hold for as long as it is valid, and then none.
 func (q *Queries) AuditBookingMismatch(ctx context.Context) ([]AuditBookingMismatchRow, error) {
 	rows, err := q.db.Query(ctx, auditBookingMismatch)
 	if err != nil {

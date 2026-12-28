@@ -50,7 +50,13 @@ type Intent struct {
 	Metadata         map[string]string `json:"metadata"`
 	Status           string            `json:"status"`
 
-	Refunded bool `json:"-"`
+	// Stripe has this on the charge, and list answers with it there.
+	AmountRefunded int64 `json:"-"`
+}
+
+// Refunded says whether all the money went back.
+func (pi *Intent) Refunded() bool {
+	return pi.AmountRefunded > 0 && pi.AmountRefunded >= pi.AmountReceived
 }
 
 const (
@@ -364,7 +370,8 @@ func (s *Server) list(r *http.Request) (int, any) {
 		}
 		entry := listed{Intent: pi}
 		if pi.Status == succeeded {
-			entry.LatestCharge = map[string]any{"id": "ch_" + pi.ID, "object": "charge", "refunded": pi.Refunded}
+			entry.LatestCharge = map[string]any{"id": "ch_" + pi.ID, "object": "charge",
+				"refunded": pi.Refunded(), "amount_refunded": pi.AmountRefunded}
 		}
 		page = append(page, entry)
 	}
@@ -428,10 +435,10 @@ func (s *Server) refund(r *http.Request) (int, any) {
 	if pi == nil || pi.Status != succeeded {
 		return invalidRequest("resource_missing", "There is no charge to refund.")
 	}
-	if pi.Refunded {
+	if pi.Refunded() {
 		return invalidRequest("charge_already_refunded", "The charge has already been refunded.")
 	}
-	pi.Refunded = true
+	pi.AmountRefunded += pi.AmountReceived
 	return http.StatusOK, map[string]any{
 		"id": "re_" + rand.Text(), "object": "refund", "amount": pi.AmountReceived,
 		"currency": pi.Currency, "payment_intent": pi.ID, "status": "succeeded",

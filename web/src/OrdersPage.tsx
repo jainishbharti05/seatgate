@@ -52,11 +52,12 @@ const STATUS: Record<Order["status"], string> = {
   pending_capture: "Confirming payment",
   confirmed: "Show tickets",
   capture_failed: "Not paid, not booked",
+  canceled: "Cancelled",
 };
 
 function OrderStub({ order, over = false }: { order: Order; over?: boolean }) {
   const { event, seats, status } = order;
-  const plain = over || status === "capture_failed";
+  const plain = over || status === "capture_failed" || status === "canceled";
   return (
     <li>
       <a className={`ticket stub ${plain ? "paper-plain" : `paper-${event.category}`}`} href={`/orders/${order.id}`}>

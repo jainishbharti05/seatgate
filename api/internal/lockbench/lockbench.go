@@ -23,7 +23,7 @@ type Owner string
 const (
 	// Postgres is the real service.
 	Postgres Owner = "postgres"
-	// RedisChecked uses Redis locks, and booking_seats takes each seat once.
+	// RedisChecked uses Redis locks, and booking_seats takes each seat once at a time.
 	RedisChecked Owner = "redis-checked"
 	// RedisUnchecked uses only Redis locks.
 	RedisUnchecked Owner = "redis-unchecked"
@@ -45,7 +45,7 @@ func Prepare(ctx context.Context, pool *pgxpool.Pool, owner Owner) error {
 		sql = `DROP INDEX IF EXISTS seat_claims_one_live_per_seat;`
 	}
 	if owner == RedisUnchecked {
-		sql += `ALTER TABLE booking_seats DROP CONSTRAINT IF EXISTS booking_seats_pkey;`
+		sql += `DROP INDEX IF EXISTS booking_seats_one_live_per_seat;`
 	}
 	if sql == "" {
 		return nil

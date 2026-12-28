@@ -60,6 +60,10 @@ type Bookings interface {
 	Get(ctx context.Context, userID, bookingID uuid.UUID) (booking.Booking, error)
 }
 
+type Cancellations interface {
+	Cancel(ctx context.Context, userID, bookingID uuid.UUID) (booking.Booking, error)
+}
+
 type Payments interface {
 	Checkout(ctx context.Context, key string, userID, holdID uuid.UUID) (c payment.Checkout, replayed bool, err error)
 }
@@ -124,11 +128,13 @@ type Deps struct {
 	Holds    Holds
 	Payments Payments
 	Bookings Bookings
-	Webhooks Webhooks
-	Auth     Auth
-	Admin    Admin
-	Gate     Gate
-	Queue    Queue
+	// Cancellations is apart from Bookings, because it uses other connections.
+	Cancellations Cancellations
+	Webhooks      Webhooks
+	Auth          Auth
+	Admin         Admin
+	Gate          Gate
+	Queue         Queue
 	// Admissions decides who may hold seats. It works while Redis is down.
 	Admissions Admissions
 	// RateLimiter can be nil in tests, and then nobody is limited.
@@ -190,6 +196,7 @@ func New(deps Deps) http.Handler {
 				r.Post("/events/{event_id}/holds", s.createHold)
 				r.Get("/holds/{hold_id}", s.getHold)
 				r.Delete("/holds/{hold_id}", s.releaseHold)
+				r.Post("/bookings/{booking_id}/cancel", s.cancelBooking)
 			})
 			// Counted on its own, because it waits for Stripe. When Stripe is
 			// slow, people can still hold seats.

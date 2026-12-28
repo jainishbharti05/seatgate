@@ -73,12 +73,13 @@ flowchart LR
 2. **Pay.** The card is authorized, then the seats are booked, and only then is the money taken. If the hold ended in the meantime, the authorization is canceled and nobody needs a refund. Repeated requests and webhooks change nothing. If a webhook never comes, the worker asks Stripe.
 3. **Wait.** Above a set rate, people wait in line. Everyone who comes before the sale opens gets a random place, so a fast script gains nothing. After that it is first come, first served. Being let in means getting a signed token that is valid for 10 minutes.
 4. **Show the ticket.** Each paid seat gets its own QR code, on the page "Your orders" and by email. The code holds a random number and a signature, and nothing about the person. The tickets are stored in the same transaction that confirms the booking.
-5. **Get in.** A page scans the code with the camera. The first scan marks the ticket as used in one conditional `UPDATE`, so if two gates scan it at the same moment, one person gets in.
-6. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
+5. **Change your mind.** Until 24 hours before the start, an order can be cancelled as a whole. One transaction frees the seats and ends the tickets, and the worker then sends the refund. The seats are on sale again at once.
+6. **Get in.** A page scans the code with the camera. The first scan marks the ticket as used in one conditional `UPDATE`, so if two gates scan it at the same moment, one person gets in.
+7. **Watch.** Each api instance reads the seats from Postgres every 250 ms and sends the changes to all open pages. The load on Postgres is the same for 10 viewers and for 10,000.
 
 Redis only keeps the line and counts requests. If it is gone, nobody new gets in, but people who are in can still buy.
 
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 19 [decision records](docs/adr/README.md) say what else was considered.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) has the whole flow, [DATA_MODEL.md](docs/DATA_MODEL.md) the exact SQL and why it is safe, [WAITING_ROOM.md](docs/WAITING_ROOM.md) the line, [FAILURE_MODES.md](docs/FAILURE_MODES.md) what happens when each part breaks, and [openapi.yaml](docs/openapi.yaml) the HTTP API. The 20 [decision records](docs/adr/README.md) say what else was considered.
 
 ## Run it
 
@@ -124,12 +125,14 @@ These need Docker, and anything else the last column names.
 | --- | --- | --- |
 | `make load-spike` | 1,000 shoppers want 500 seats at once, through nginx and two api instances | 2 minutes |
 | `make load-sale` | The same crowd waits in line, and nobody gets in faster than the rate allows | 2 to 4 minutes |
+| `make load-cancel` | 4 in 10 buyers cancel while others wait for their seats. No seat has two owners at once, and each refund is paid once. | 2 minutes |
 | `make load-limits` | Someone who asks too often gets 429 with `Retry-After`, and others can still buy, also with Redis stopped | 1 minute |
 | `make demo-failure` | Four parts fail during a sale | 6 minutes |
 | `make load-compare` | Postgres holds against Redis locks | 20 minutes, `make down` first |
 | `make test-holds` | One seat never has two owners. The same test must catch a version that is broken on purpose. Nobody gets more than ten seats either. | Go |
 | `make test-payments` | Webhooks sent twice, out of order or never still give one booking and one charge | Go |
 | `make test-crash` | The same when the api and the worker are killed at every step of a payment | Go |
+| `make test-cancel` | Someone cancels while a gate scans the tickets: they get in or get the money back, never both | Go |
 | `make test-gate` | 50 scans of one ticket at the same moment let in one person. The same test must catch a version that is broken on purpose. | Go |
 | `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
 | `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | Node, and `make up` first |

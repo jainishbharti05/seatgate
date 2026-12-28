@@ -19,6 +19,22 @@
 
 **`spike` varies by a factor of three between runs of the same code.** Everyone arrives within 10 seconds, k6 needs the same 4 CPUs, and a few busy moments decide the p95. The code from day 9, run on the same machine in between, gave 41 ms. That lies between the two results, so nothing here says that the later days made it slower. All runs stay below the goal of 150 ms.
 
+## Canceling: seats that are sold a second time
+
+`make load-cancel SHOPPERS=2000`, 2026-12-28, one run, commit 350157d. The cloud machine (Linux on x86_64, 4 CPUs, 16 GB) ran everything, including k6. 4 in 10 buyers cancel a few seconds after their booking is confirmed, and click twice. Everyone else waits for up to a minute for seats to come back.
+
+| | |
+| --- | --- |
+| Bookings confirmed, and canceled again | 514, and 202 |
+| Canceled seats that someone else bought | **194** |
+| Seats with two owners at the same time | **0** |
+| Refunds missing, paid twice or with the wrong amount | **0** |
+| Server errors | 0 of 12,830 requests |
+| Cancel a booking, p50 / p95 / p99 | 4.5 / 25 / 39 ms |
+| Hold seats, p50 / p95 / p99 | 3.2 / 23 / 41 ms |
+
+476 of 500 seats had an owner at the end. The rest came back when nobody was looking any more.
+
 ## Day 13: parts fail during a sale
 
 `make demo-failure` on the cloud machine, one run on 2026-12-28, commit f291782. 400 shoppers want 500 seats, and 90 people a minute are let in. [TESTING.md](TESTING.md#failure-demo) says what is broken and when.

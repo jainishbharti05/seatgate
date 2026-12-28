@@ -15,6 +15,9 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/title"
 )
 
+// CancelNotice is how long before the start a booking can still be canceled.
+const CancelNotice = 24 * time.Hour
+
 // ErrNotFound is returned when there is no event with the given id.
 var ErrNotFound = errors.New("event not found")
 
@@ -31,6 +34,7 @@ type Event struct {
 	City            string    `json:"city"`
 	TimeZone        string    `json:"time_zone"` // of the venue
 	StartsAt        time.Time `json:"starts_at"`
+	CancelUntil     time.Time `json:"cancel_until"` // the last moment to cancel a booking
 	LobbyOpensAt    time.Time `json:"lobby_opens_at"`
 	SaleStartsAt    time.Time `json:"sale_starts_at"`
 	Currency        string    `json:"currency"`
@@ -113,6 +117,7 @@ func FromRow(row store.GetEventRow) Event {
 		City:            row.City,
 		TimeZone:        row.TimeZone,
 		StartsAt:        e.StartsAt.UTC(),
+		CancelUntil:     e.StartsAt.Add(-CancelNotice).UTC(),
 		LobbyOpensAt:    e.LobbyOpensAt.UTC(),
 		SaleStartsAt:    e.SaleStartsAt.UTC(),
 		Currency:        e.Currency,

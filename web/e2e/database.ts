@@ -18,7 +18,7 @@ export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinu
       INSERT INTO venues (name, city) VALUES ('Hall ' || gen_random_uuid(), 'Mumbai') RETURNING id
     ), event AS (
       INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute, hold_seconds, payment_seconds)
-      SELECT title.id, venue.id, now() + interval '1 day', now(), now(), ${admitPerMinute}, ${holdSeconds}, ${paymentSeconds}
+      SELECT title.id, venue.id, now() + interval '2 days', now(), now(), ${admitPerMinute}, ${holdSeconds}, ${paymentSeconds}
       FROM title, venue RETURNING id
     ), section AS (
       INSERT INTO sections (event_id, name, price_cents, position)
@@ -57,6 +57,18 @@ export function setRate(eventId: string, admitPerMinute: number) {
 
 export function openSaleIn(eventId: string, seconds: number) {
   sql(`UPDATE events SET sale_starts_at = now() + interval '${seconds} seconds' WHERE id = '${eventId}'`);
+}
+
+/** Moves the start, for example to one that is too close to cancel. */
+export function startIn(eventId: string, hours: number) {
+  sql(`UPDATE events SET starts_at = now() + interval '${hours} hours' WHERE id = '${eventId}'`);
+}
+
+/** Someone gets in with the first ticket of this event. */
+export function useFirstTicket(eventId: string) {
+  sql(`
+    UPDATE tickets SET used_at = now(), scan_id = gen_random_uuid() WHERE id = (
+      SELECT min(t.id) FROM tickets t JOIN seats s ON s.id = t.seat_id WHERE s.event_id = '${eventId}')`);
 }
 
 /** Adds a second section with one row of three seats, for $30 each. */

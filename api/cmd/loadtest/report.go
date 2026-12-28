@@ -22,16 +22,19 @@ var latencies = []struct{ metric, name string }{
 }
 
 func write(out io.Writer, r run, k6 summary, results []result, machine, commit string) {
-	sold := 0
+	sold, kept := 0, 0
 	for _, b := range r.bookings {
-		sold += len(b.SeatIDs)
+		if !b.Canceled {
+			sold += len(b.SeatIDs)
+			kept++
+		}
 	}
 	outcomes := map[string]int{}
 	for _, s := range r.shoppers {
 		outcomes[s.Outcome]++
 	}
 
-	fmt.Fprintf(out, "\n%d shoppers, %d of %d seats sold in %d bookings, %s\n", r.users, sold, r.seats, len(r.bookings),
+	fmt.Fprintf(out, "\n%d shoppers, %d of %d seats sold in %d bookings, %s\n", r.users, sold, r.seats, kept,
 		(time.Duration(k6.State.Milliseconds) * time.Millisecond).Round(time.Second))
 	fmt.Fprintf(out, "Commit %s on %s, with k6 on the same machine\n\n", commit, machine)
 
@@ -40,6 +43,10 @@ func write(out io.Writer, r run, k6 summary, results []result, machine, commit s
 	for _, l := range latencies {
 		v := func(field string) float64 { return k6.value(l.metric, field) }
 		fmt.Fprintf(table, "%s\t%.1f\t%.1f\t%.1f\t%.1f\t%.0f\t\n", l.name, v("med"), v("p(95)"), v("p(99)"), v("max"), v("count"))
+	}
+	if r.canceling {
+		v := func(field string) float64 { return k6.value("cancel_ms", field) }
+		fmt.Fprintf(table, "Cancel a booking\t%.1f\t%.1f\t%.1f\t%.1f\t%.0f\t\n", v("med"), v("p(95)"), v("p(99)"), v("max"), v("count"))
 	}
 	d := r.live.DelayMS
 	fmt.Fprintf(table, "Held seat shown on other pages\t%.1f\t%.1f\t%.1f\t%.1f\t%.0f\t\n", d["med"], d["p(95)"], d["p(99)"], d["max"], d["count"])
@@ -56,6 +63,9 @@ func write(out io.Writer, r run, k6 summary, results []result, machine, commit s
 			waited, k6.value("waited_ms", "med")/1000, k6.value("waited_ms", "max")/1000)
 	}
 	fmt.Fprintf(out, "%.0f holds were refused because someone else was faster.\n", k6.value("seats_unavailable", "count"))
+	if r.canceling {
+		fmt.Fprintf(out, "%d bookings were canceled, and %d of their seats were sold again.\n", len(r.bookings)-kept, r.soldAgain())
+	}
 	fmt.Fprintf(out, "The sweeper ended the slowest expired hold after %d ms.\n", r.slowestRelease.Milliseconds())
 	for _, outcome := range slices.Sorted(maps.Keys(outcomes)) {
 		fmt.Fprintf(out, "  %5d %s\n", outcomes[outcome], outcome)

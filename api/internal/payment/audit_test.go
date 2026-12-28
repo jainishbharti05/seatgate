@@ -68,7 +68,7 @@ func TestTheAuditRefundsMoneyTakenWithoutABooking(t *testing.T) {
 			s.audit(1)
 			s.work()
 			require.Equal(t, "refunded", s.state(h)[2])
-			require.True(t, s.fake.Intent(ref).Refunded)
+			require.Positive(t, s.fake.Intent(ref).AmountRefunded)
 			require.Contains(t, s.logs.String(), `"level":"ERROR"`)
 			s.audit(0)
 		})
@@ -100,8 +100,8 @@ func TestTheAuditRefundsASecondPaymentIntent(t *testing.T) {
 
 	s.takeMoney(spare)
 	s.audit(1)
-	require.True(t, s.fake.Intent(spare).Refunded)
-	require.False(t, s.fake.Intent(ref).Refunded)
+	require.Positive(t, s.fake.Intent(spare).AmountRefunded)
+	require.Zero(t, s.fake.Intent(ref).AmountRefunded)
 	require.Equal(t, bookedAndPaid, s.state(h))
 	s.audit(0)
 }
@@ -114,7 +114,7 @@ func TestTheAuditOnlyReportsPaymentsOfOthers(t *testing.T) {
 	s.takeMoney(ref)
 	testdb.Exec(t, s.pool, `DELETE FROM payments WHERE hold_id = $1`, h.ID)
 	s.audit(0)
-	require.False(t, s.fake.Intent(ref).Refunded)
+	require.Zero(t, s.fake.Intent(ref).AmountRefunded)
 	require.Contains(t, s.logs.String(), ref)
 	require.Contains(t, s.logs.String(), `"level":"WARN"`)
 }

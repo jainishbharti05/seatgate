@@ -14,7 +14,7 @@ from_env = $$(sed -n 's/^$(1)=//p' .env | tr -d "\"' \r")
 SHOW_OBSERVERS = $(if $(OBSERVE),echo "Dashboard: http://localhost:3000  Alerts: http://localhost:9090/alerts  Traces: http://localhost:16686",:)
 DEMO_EVENT := 00000000-0000-4000-8000-000000000001
 
-.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
+.PHONY: help up up-stripe down seed import-movies logs psql check-seats test test-holds test-gate test-cancel test-waitroom test-payments test-crash test-stripe web test-browser test-alerts check-alert load-spike load-sale load-cancel load-limits load-compare demo-failure test-terraform aws-up aws-down aws-check lint generate scan hooks
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -72,6 +72,9 @@ test-payments: ## Day 4 check: any webhook trouble gives one booking and one cap
 test-gate: ## One ticket lets in one person, however many gates scan it (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/gate
 
+test-cancel: ## Canceling frees the seats and refunds once, also when a gate scans at that moment (needs Docker)
+	cd api && go test -race -count=1 -v ./internal/booking
+
 test-waitroom: ## Day 7 check: the admission rate and the queue order hold (needs Docker)
 	cd api && go test -race -count=1 -v ./internal/waitroom
 
@@ -104,6 +107,9 @@ load-spike: ## Day 6 check: a crowd buys 500 seats at once, SHOPPERS=1000 of the
 
 load-sale: ## Day 8 check: the same crowd, but it has to wait in line (needs Docker)
 	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh sale
+
+load-cancel: ## Buyers cancel while others buy the same seats: none sold twice, each refund paid once (needs Docker)
+	COMPOSE="$(COMPOSE)" SHOPPERS="$(SHOPPERS)" sh loadtest/run.sh cancel
 
 load-limits: ## Day 9 check: people who go too fast get 429, and others can still buy (needs Docker)
 	COMPOSE="$(COMPOSE)" sh loadtest/run.sh limits

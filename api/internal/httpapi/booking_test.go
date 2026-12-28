@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
@@ -34,11 +35,12 @@ type client struct {
 
 func newClient(t *testing.T, pool *pgxpool.Pool) *client {
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
-		Logger:   slog.New(slog.DiscardHandler),
-		Events:   event.NewService(pool),
-		Holds:    hold.NewService(pool),
-		Payments: payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
-		Auth:     auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
+		Logger:        slog.New(slog.DiscardHandler),
+		Events:        event.NewService(pool),
+		Holds:         hold.NewService(pool),
+		Cancellations: booking.NewService(pool, codes),
+		Payments:      payment.NewService(pool, payment.NewStripe("sk_test_unused", "http://127.0.0.1:1"), slog.New(slog.DiscardHandler)),
+		Auth:          auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
 		Admissions:    tokens,
 		SecureCookies: true,
 	})}
@@ -102,7 +104,7 @@ func newEvent(t *testing.T, pool *pgxpool.Pool) (uuid.UUID, []int64) {
 	var seats []int64
 	require.NoError(t, pool.QueryRow(t.Context(), `
 		INSERT INTO events (title_id, venue_id, starts_at, lobby_opens_at, sale_starts_at, admit_per_minute)
-		VALUES ($1, $2, now() + interval '1 day', now(), now(), 100) RETURNING id`, titleID, venueID).Scan(&eventID))
+		VALUES ($1, $2, now() + interval '2 days', now(), now(), 100) RETURNING id`, titleID, venueID).Scan(&eventID))
 	require.NoError(t, pool.QueryRow(t.Context(), `
 		WITH section AS (
 			INSERT INTO sections (event_id, name, price_cents, position)

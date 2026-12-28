@@ -123,7 +123,9 @@ function HeldSeats({ hold, event, email, checkout, sections, busy, onPay, onAuth
         </div>
         <p className="terms">
           No fees come on top. {email && <>The tickets go to <span className="sent-to">{email}</span>. </>}
-          Once paid, they can’t be cancelled or changed.
+          {serverNow() < Date.parse(event.cancel_until)
+            ? `You can cancel the whole order until ${dayAndTime(event.cancel_until, event.time_zone)} and get your money back.`
+            : "It is less than 24 hours to the start, so once paid, the order can’t be cancelled."}
         </p>
       </section>
       {hold.status === "paying" && checkout ? (

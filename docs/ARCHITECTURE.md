@@ -115,7 +115,7 @@ Protection is layered, cheapest first:
 
 | Pool, per process | Connections | Used by |
 | --- | --- | --- |
-| booking (api) | 20 | holds and checkout |
+| booking (api) | 20 | holds, checkout and canceling |
 | read (api) | 4 | sign-in, events, seat map and its live changes, bookings, admin, webhook inbox |
 | monitor (api) | 1 | metrics, only with `METRICS_ADDR` |
 | worker | 8 | sweeper, payments, webhooks, emails |
