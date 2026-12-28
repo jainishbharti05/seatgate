@@ -55,7 +55,9 @@ var (
 	errMethodNotAllowed = newError(http.StatusMethodNotAllowed, "method_not_allowed", "This method is not supported here.")
 	errCrossOrigin      = newError(http.StatusForbidden, "cross_origin", "Requests from other websites are not allowed.")
 	errUnauthenticated  = newError(http.StatusUnauthorized, "unauthenticated", "Sign in first.")
+	errInvalidCodeID    = invalidRequest("Ask for a code first.")
 	errRateLimited      = newError(http.StatusTooManyRequests, "rate_limited", "That was too many requests in a short time. Wait a moment and try again.")
+	errTooManyCodes     = newError(http.StatusTooManyRequests, "too_many_codes", "This address was sent 5 codes in the last hour. Use the newest one, or try again later.")
 	errOverCapacity     = newError(http.StatusTooManyRequests, "over_capacity", "Too many people are booking right now. Wait a moment and try again.")
 	errUnavailable      = tryLater(newError(http.StatusServiceUnavailable, "unavailable", "The service is busy. Please try again shortly."), 2*time.Second)
 	errInternal         = newError(http.StatusInternalServerError, "internal", "Something went wrong on our side.")
@@ -73,6 +75,8 @@ var publicErrors = []struct {
 	{auth.ErrNoSession, errUnauthenticated},
 	{auth.ErrWrongPassword, newError(http.StatusUnauthorized, "unauthenticated", "That username or password is wrong.")},
 	{auth.ErrInvalidEmail, invalidRequest("That is not an email address.")},
+	{auth.ErrWrongCode, newError(http.StatusUnprocessableEntity, "wrong_code", "That code is wrong. Check the newest email and try again.")},
+	{auth.ErrCodeEnded, newError(http.StatusGone, "code_ended", "This code no longer works. Send a new one.")},
 	{hold.ErrEventNotFound, errNotFound},
 	{hold.ErrNotFound, errNotFound},
 	{booking.ErrNotFound, errNotFound},
@@ -106,6 +110,10 @@ func toAPIError(err error) *apiError {
 	var invalid event.InvalidError
 	if errors.As(err, &invalid) {
 		return invalidRequest(invalid.Error())
+	}
+	var tooMany *auth.TooManyCodesError
+	if errors.As(err, &tooMany) {
+		return tryLater(errTooManyCodes, tooMany.RetryAfter)
 	}
 	for _, public := range publicErrors {
 		if !errors.Is(err, public.err) {

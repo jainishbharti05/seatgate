@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -32,6 +33,11 @@ type Config struct {
 	StripeSecretKey     string
 	StripeWebhookSecret string
 	StripeAPIBase       string
+	// SMTPAddr is the mail server of the worker. Without one, emails wait and
+	// nobody gets a code.
+	SMTPAddr string
+	// SkipSignInCode lets everyone sign in as anyone. Only for load tests.
+	SkipSignInCode bool
 	// Only `seatgate import-movies` needs these.
 	TMDBReadToken string
 	TMDBAPIBase   string
@@ -63,6 +69,8 @@ func Load(getenv func(string) string) (Config, error) {
 		StripeSecretKey:     getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeAPIBase:       getenv("STRIPE_API_BASE"),
+
+		SMTPAddr: getenv("SMTP_ADDR"),
 
 		TMDBReadToken: getenv("TMDB_READ_TOKEN"),
 		TMDBAPIBase:   cmp.Or(getenv("TMDB_API_BASE"), "https://api.themoviedb.org"),
@@ -98,6 +106,17 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("INSECURE_COOKIES: %w", err))
 		}
 		cfg.SecureCookies = !b
+	}
+	if skip := getenv("SKIP_SIGN_IN_CODE"); skip != "" {
+		var err error
+		if cfg.SkipSignInCode, err = strconv.ParseBool(skip); err != nil {
+			errs = append(errs, fmt.Errorf("SKIP_SIGN_IN_CODE: %w", err))
+		}
+	}
+	if addr := cfg.SMTPAddr; addr != "" {
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			errs = append(errs, errors.New("SMTP_ADDR must be a host and a port, such as localhost:1025"))
+		}
 	}
 	if hash := getenv("ADMIN_PASSWORD_HASH"); hash != "" {
 		cfg.AdminUsername, cfg.AdminPasswordHash = getenv("ADMIN_USERNAME"), []byte(hash)

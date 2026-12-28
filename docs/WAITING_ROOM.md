@@ -28,7 +28,7 @@ With a window after opening, nobody can be admitted until it closes, or the firs
 
 **Nobody can draw twice.** The random place is an HMAC of the event id and user id with our secret key. It can't be predicted, but it is always the same for one person. The first design drew a new number for each join, and then someone could have left and joined again until they were at the front.
 
-**What it doesn't achieve.** Someone with 100 accounts gets 100 random places. With email-only sign-in, accounts are free. Per-IP limits slow this down but don't stop it. The README must say so.
+**What it doesn't achieve.** Someone with 100 accounts gets 100 random places. An account needs only an email address that can receive a code, and anyone with a domain has as many as they like. Per-IP limits slow this down but don't stop it. The README must say so.
 
 ## Redis keys
 

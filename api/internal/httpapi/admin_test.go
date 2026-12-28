@@ -38,7 +38,7 @@ func office(t *testing.T, pool *pgxpool.Pool, rdb *redis.Client) *client {
 	logger := slog.New(slog.DiscardHandler)
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
 		Logger: logger, Events: event.NewService(pool), Admin: newAdmin(t), SecureCookies: true,
-		Auth:  auth.NewService(pool, []byte("a key that only this test file uses")),
+		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true,
 		Queue: waitroom.NewRoom(rdb, pool, tokens, logger),
 	})}
 }

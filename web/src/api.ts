@@ -170,8 +170,10 @@ const LONGEST_WAIT_MS = 15_000;
 /**
  * Sends a request, and sends it again if no clear answer comes back or the
  * server says to come back later. That is safe for every call in this file:
- * creating a hold and starting checkout carry an idempotency key, a new event has
- * its id, and the others have the same effect once or many times.
+ * creating a hold and starting checkout carry an idempotency key, a new event and
+ * a sign-in code have their id, and most others have the same effect once or many
+ * times. Only a code for signing in works once. If that answer gets lost, the
+ * visitor has to ask for a new code.
  */
 async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   const start = Date.now();
@@ -237,7 +239,9 @@ export const seatStreamUrl = (eventId: string) => `/api/events/${id(eventId)}/se
 
 export const api = {
   getSession: () => request<User>("GET", "/session"),
-  signIn: (email: string) => request<User>("POST", "/session", { email }),
+  /** Sends a code to this address. The id is new for each code, and signIn needs it. */
+  requestCode: (id: string, email: string) => request<void>("POST", "/session/code", { id, email }),
+  signIn: (id: string, code: string) => request<User>("POST", "/session", { id, code }),
   signOut: () => request<void>("DELETE", "/session"),
   listTitles: () => request<{ titles: ListedTitle[] }>("GET", "/titles").then((r) => r.titles),
   getTitle: (titleId: string) => request<TitleWithVenues>("GET", `/titles/${id(titleId)}`),

@@ -15,5 +15,6 @@
 | [0011](0011-stripe-shaped-fake.md) | Load tests use a fake server that speaks Stripe's API | New decision. |
 | [0012](0012-libraries.md) | Go libraries | Agree with nearly all. goose is chosen over golang-migrate. |
 | [0013](0013-hosting-without-extra-cost.md) | Get the numbers without extra cost | Changes the hosting plan, to avoid extra cost. |
-| [0014](0014-email-only-sign-in.md) | Sign in with an email and nothing else | Fills a gap. The brief needs accounts but doesn't list them. |
+| [0014](0014-email-only-sign-in.md) | Sign in with an email and nothing else. Replaced by 0016. | Fills a gap. The brief needs accounts but doesn't list them. |
 | [0015](0015-movies-from-tmdb.md) | Copy films from TMDB into Postgres | Not in the brief. Added with the second set of features. |
+| [0016](0016-sign-in-with-an-email-code.md) | Sign in with a code sent by email | Not in the brief. Added with the second set of features. |

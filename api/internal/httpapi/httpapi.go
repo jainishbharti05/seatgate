@@ -65,7 +65,9 @@ type Webhooks interface {
 }
 
 type Auth interface {
-	SignIn(ctx context.Context, email string) (auth.User, error)
+	RequestCode(ctx context.Context, id uuid.UUID, email string) error
+	SignInWithCode(ctx context.Context, id uuid.UUID, code string) (auth.User, error)
+	SignInWithoutCode(ctx context.Context, email string) (auth.User, error)
 	User(ctx context.Context, id uuid.UUID) (auth.User, error)
 	NewSession(userID uuid.UUID) string
 	VerifySession(session string) (uuid.UUID, error)
@@ -99,7 +101,7 @@ type RateLimiter interface {
 // Limits says how often people may ask.
 type Limits struct {
 	IP     ratelimit.Limit // for everything together from one address
-	SignIn ratelimit.Limit // also from one address, because an account costs nothing
+	SignIn ratelimit.Limit // also from one address, for codes sent and codes tried, each on its own
 	User   ratelimit.Limit // for everything that one account does
 	// AdminSignIn is per address and strict, because it slows down guessing.
 	AdminSignIn ratelimit.Limit
@@ -127,6 +129,8 @@ type Deps struct {
 	PingPostgres, PingRedis func(context.Context) error
 	// Stopping is closed when this process is about to stop. It can be nil.
 	Stopping <-chan struct{}
+	// SkipSignInCode lets an email address alone sign in. Only for load tests.
+	SkipSignInCode bool
 	// SecureCookies makes browsers send cookies only over HTTPS.
 	SecureCookies bool
 }
@@ -159,6 +163,7 @@ func New(deps Deps) http.Handler {
 		r.Get("/events", s.listEvents)
 		r.Get("/events/{event_id}", s.getEvent)
 		r.Get("/events/{event_id}/seats", s.getSeats)
+		r.With(s.limitCodes).Post("/session/code", s.requestCode)
 		r.With(s.limitSignIn).Post("/session", s.createSession)
 
 		r.Group(func(r chi.Router) {

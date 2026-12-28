@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/fakepay"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
@@ -69,7 +70,7 @@ func newTheatre(t *testing.T, webhooksLost float64) *theatre {
 	th.env = append(os.Environ(),
 		"DATABASE_URL="+th.pool.Config().ConnString(),
 		"STRIPE_SECRET_KEY=sk_test_fake", "STRIPE_API_BASE="+server.URL, "STRIPE_WEBHOOK_SECRET="+crashSecret,
-		"SESSION_KEY=a key that only the crash tests use", "INSECURE_COOKIES=true",
+		"SESSION_KEY=a key that only the crash tests use", "INSECURE_COOKIES=true", "SKIP_SIGN_IN_CODE=true",
 		// Nobody listens there. Buying must work without Redis.
 		"TOKEN_KEY="+crashTokenKey, "REDIS_URL=redis://127.0.0.1:1",
 	)
@@ -405,6 +406,28 @@ func (th *theatre) startAPI() (api *process, url string) {
 		return res.StatusCode == http.StatusOK
 	})
 	return api, url
+}
+
+// The worker dies while it hands an email to the mail server.
+func TestCrashWhileSendingAnEmail(t *testing.T) {
+	th := newTheatre(t, 0)
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes the call and never answers
+	require.NoError(t, err)
+	defer silent.Close()
+	address := uuid.New().String() + "@example.com"
+	require.NoError(t, auth.NewService(th.pool, []byte("a key that only the crash tests use")).RequestCode(t.Context(), uuid.New(), address))
+
+	worker := th.startProcess("worker", "SMTP_ADDR="+silent.Addr().String())
+	conn, err := silent.Accept()
+	require.NoError(t, err)
+	worker.kill()
+	conn.Close()
+	require.Equal(t, 1, testdb.QueryOne[int](t, th.pool, `SELECT count(*) FROM emails`))
+
+	testdb.Exec(t, th.pool, `UPDATE emails SET next_attempt_at = now()`) // saves the 30 seconds of the lease
+	th.startProcess("worker", "SMTP_ADDR="+testdb.MailServer(t))
+	eventuallyTrue(t, "the email arrives", func() bool { return len(testdb.MailTo(t, address)) == 1 })
+	eventuallyTrue(t, "it is forgotten", func() bool { return testdb.QueryOne[int](t, th.pool, `SELECT count(*) FROM emails`) == 0 })
 }
 
 // Not at a chosen step this time, but anywhere, again and again.

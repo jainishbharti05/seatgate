@@ -21,6 +21,8 @@ No row in this table leads to a seat being sold twice, because every sale goes t
 | Capture is refused for good | "Payment failed, your seats were released" | Booking becomes `capture_failed` and the seats go back on sale | Alert `CaptureRefused` |
 | Money captured but no booking | A refund | Should be impossible. The hourly audit finds it, refunds it and raises an alert. | Alert `AuditViolation` |
 | A paid hold has a seat that is already sold | The seat map again, without a reason. They are not charged. | Should be impossible. The primary key of `booking_seats` refuses the booking, and the authorization is canceled instead of trying forever. | An error in the log: "already sold" |
+| Mail server is down | The code for signing in comes late, or never. People who are signed in notice nothing. | Emails wait in Postgres. The worker tries again after 2 seconds, then 4, up to 5 minutes, and gives up when the code has ended. | `seatgate_emails_total` with `result="failed"` or `"expired"`, and the log |
+| Worker dies while it sends an email | The code comes up to 30 seconds late, in rare cases twice | The email is deleted only after the mail server has it, so another worker sends it | Same as above |
 | Sweeper is late | Nothing | See worker dies | Alert `HoldsNotSwept` |
 | An instance's clock is wrong | Possibly an early or late token expiry | Hold timers use only the Postgres clock and the queue uses only the Redis clock. Tokens allow 5 seconds of difference. | `seatgate_booking_requests_total` with `code="admission_expired"` |
 | More traffic than capacity | A queue, then 429 with a wait time | See "Staying up under load" in [ARCHITECTURE.md](ARCHITECTURE.md) | Alert `QueueLong`, and `code="over_capacity"` in the booking requests |

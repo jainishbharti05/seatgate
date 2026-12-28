@@ -21,10 +21,11 @@ seatgate/
     internal/
       fakepay/            that server, which the Go tests also use directly
       idempotency/        runs a request once per key and replays its result
-      testdb/             starts Postgres and Redis in containers for tests
+      testdb/             starts Postgres, Redis and a mail server in containers for tests
       config/             reads and checks environment variables
       httpapi/            chi router, handlers, middleware, error format
-      auth/               session cookies of shoppers and the admin
+      auth/               sign-in codes, session cookies of shoppers and the admin
+      email/              keeps emails in Postgres until the mail server has them
       title/              films, concerts and other titles, with their venues and showtimes
       movies/             copies films from TMDB and invents showtimes for them
       event/              events (one showtime each), sections, seats, admission rate, sales numbers
@@ -47,7 +48,7 @@ seatgate/
   web/                    React, TypeScript, Vite. The waiting page is wait.html, without React.
   loadtest/               k6 scripts, run.sh, compare.sh and break.sh, which breaks things for `make demo-failure`
   deploy/
-    compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
+    compose.yaml          two api instances, worker, nginx, Postgres, Redis, a mail server, fakepay
     compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
     compose.load.yaml     added by the `make load-...` commands: k6 and a separate database
     compose.compare.yaml  added by `make load-compare`: the build with Redis locks
@@ -80,6 +81,10 @@ REDIS_URL=redis://localhost:6379/0
 # Each: openssl rand -base64 32
 SESSION_KEY=
 TOKEN_KEY=
+
+SMTP_ADDR=localhost:1025
+# Only for load tests
+SKIP_SIGN_IN_CODE=
 
 ADMIN_USERNAME=admin
 # bcrypt hash in single quotes, never the password itself

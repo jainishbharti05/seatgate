@@ -27,6 +27,7 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/config"
+	"github.com/jainishbharti05/seatgate/api/internal/email"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/httpapi"
 	"github.com/jainishbharti05/seatgate/api/internal/idempotency"
@@ -58,6 +59,7 @@ const (
 	cleanupInterval = time.Hour
 	auditInterval   = time.Hour
 	paymentInterval = 250 * time.Millisecond
+	emailInterval   = 250 * time.Millisecond
 	admitInterval   = 250 * time.Millisecond
 	expiryInterval  = time.Minute
 )
@@ -154,6 +156,27 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 	jobs.Go(func() { worker.Every(ctx, logger, "admit people", admitInterval, admitter.Admit) })
 	jobs.Go(func() { worker.Every(ctx, logger, "set expiry of queues", expiryInterval, admitter.SetExpiry) })
+	if cfg.SMTPAddr != "" {
+		outbox := email.NewOutbox(pool, email.NewSMTP(cfg.SMTPAddr), logger)
+		jobs.Go(func() { worker.Every(ctx, logger, "send emails", emailInterval, outbox.Work) })
+		jobs.Go(func() {
+			worker.Every(ctx, logger, "delete expired emails", expiryInterval, func(ctx context.Context) error {
+				deleted, err := outbox.DeleteExpired(ctx)
+				if deleted > 0 {
+					logger.Error("gave up emails that could not be sent in time", "count", deleted)
+				}
+				return err
+			})
+		})
+	} else {
+		logger.Warn("SMTP_ADDR is not set, so no emails are sent")
+	}
+	jobs.Go(func() {
+		worker.Every(ctx, logger, "delete old sign-in codes", cleanupInterval, func(ctx context.Context) error {
+			_, err := auth.DeleteOldCodes(ctx, pool)
+			return err
+		})
+	})
 	jobs.Go(func() {
 		worker.Every(ctx, logger, "delete old idempotency keys", cleanupInterval, func(ctx context.Context) error {
 			deleted, err := idempotency.DeleteOld(ctx, pool)
@@ -198,6 +221,9 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		required("STRIPE_WEBHOOK_SECRET", cfg.StripeWebhookSecret != ""),
 	); err != nil {
 		return err
+	}
+	if cfg.SkipSignInCode {
+		logger.Warn("SKIP_SIGN_IN_CODE is on, so anyone can sign in as anyone")
 	}
 	// Everything below runs until ctx ends, which is a moment after the signal to
 	// stop. Until then only /healthz changes its answer.
@@ -275,10 +301,11 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			User:        perMinute(userLimitPerMinute),
 			AdminSignIn: ratelimit.Limit{PerMinute: adminSignInLimit, Burst: adminSignInLimit},
 		},
-		PingPostgres:  bookingPool.Ping,
-		PingRedis:     func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
-		Stopping:      stopping,
-		SecureCookies: cfg.SecureCookies,
+		SkipSignInCode: cfg.SkipSignInCode,
+		PingPostgres:   bookingPool.Ping,
+		PingRedis:      func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+		Stopping:       stopping,
+		SecureCookies:  cfg.SecureCookies,
 	}))
 }
 

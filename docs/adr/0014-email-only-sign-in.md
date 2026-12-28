@@ -1,6 +1,6 @@
 # 0014. Sign in with an email and nothing else
 
-Status: accepted, 2026-12-27
+Status: replaced by [0016](0016-sign-in-with-an-email-code.md) on 2026-12-28. The part about the admin still holds.
 
 **Compared with the first brief:** fills a gap. The brief needs accounts but doesn't list them.
 

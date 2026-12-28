@@ -18,11 +18,11 @@ var key = []byte("a key that only this test file uses")
 func TestSignInCreatesAUserOnceAndFindsThemAgain(t *testing.T) {
 	a := auth.NewService(testdb.Pool(t), key)
 
-	first, err := a.SignIn(t.Context(), "Once@Example.com")
+	first, err := a.SignInWithoutCode(t.Context(), "Once@Example.com")
 	require.NoError(t, err)
 	require.Equal(t, "once@example.com", first.Email)
 
-	again, err := a.SignIn(t.Context(), "  once@example.COM ")
+	again, err := a.SignInWithoutCode(t.Context(), "  once@example.COM ")
 	require.NoError(t, err)
 	require.Equal(t, first, again)
 
@@ -37,7 +37,7 @@ func TestSignInRefusesWhatIsNotAnEmail(t *testing.T) {
 		"", "nobody", "a@", "@example.com", "Name <a@example.com>", "a@example.com, b@example.com",
 		"a@example.com\r\nX: y", "a\x00@example.com", strings.Repeat("a", 250) + "@example.com",
 	} {
-		_, err := a.SignIn(t.Context(), email)
+		_, err := a.SignInWithoutCode(t.Context(), email)
 		require.ErrorIs(t, err, auth.ErrInvalidEmail, "%q", email)
 	}
 }

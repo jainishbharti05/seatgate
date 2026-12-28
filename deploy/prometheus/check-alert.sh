@@ -5,7 +5,9 @@
 # takes about 4 minutes and removes everything that it creates.
 set -eu
 web=http://localhost:8080
-event=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-F' 'a-f')
+new_id() { cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-F' 'a-f'; }
+event=$(new_id)
+mailbox=http://localhost:8025
 mail="alert-check-$event.example.com"
 cookies=$(mktemp -d)
 
@@ -21,6 +23,7 @@ DELETE FROM seats WHERE event_id = '$event';
 DELETE FROM sections WHERE event_id = '$event';
 DELETE FROM events WHERE id = '$event';
 DELETE FROM idempotency_keys USING users u WHERE u.id = user_id AND u.email LIKE '%@$mail';
+DELETE FROM sign_in_codes WHERE email LIKE '%@$mail';
 DELETE FROM users WHERE email LIKE '%@$mail';
 SQL
 }
@@ -57,9 +60,22 @@ SELECT min(id) FROM seats WHERE event_id = '$event';
 SQL
 )
 
+# The code is the first thing in the subject of the email.
+code_arrived() {
+    code=$(curl -fsSG "$mailbox/api/v1/search" --data-urlencode "query=to:\"$1@$mail\"" | sed -n 's/.*"Subject":"\([0-9]\{6\}\) .*/\1/p')
+    test -n "$code"
+}
+
+sign_in() {
+    id=$(new_id)
+    curl -fsS -H 'Content-Type: application/json' -d "{\"id\":\"$id\",\"email\":\"$1@$mail\"}" "$web/api/session/code"
+    until_true 30 "the code for person $1 arrives" code_arrived "$1"
+    curl -fsS -o /dev/null -c "$cookies/$1" -H 'Content-Type: application/json' -d "{\"id\":\"$id\",\"code\":\"$code\"}" "$web/api/session"
+}
+
 # The event lets in one person a minute, so the first gets in and the others wait.
 for n in 1 2 3 4 5; do
-    curl -fsS -o /dev/null -c "$cookies/$n" -H 'Content-Type: application/json' -d "{\"email\":\"$n@$mail\"}" $web/api/session
+    sign_in "$n"
     curl -fsS -o "$cookies/place-$n" -b "$cookies/$n" -X POST "$web/api/events/$event/queue"
 done
 token=$(sed -n 's/.*"admission_token":"\([^"]*\)".*/\1/p' "$cookies/place-1")

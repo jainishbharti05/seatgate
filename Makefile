@@ -20,7 +20,7 @@ help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: ## Build and start everything on localhost:8080, OBSERVE=1 adds traces, metrics and alerts
-	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis fakepay $(OBSERVERS)
+	$(COMPOSE) up --build --detach --wait --remove-orphans web worker redis mailpit fakepay $(OBSERVERS)
 	@$(SHOW_OBSERVERS)
 
 # The CLI gives the same webhook secret every time for one Stripe account.
@@ -29,7 +29,7 @@ up-stripe: .env ## The same, but pay in the Stripe sandbox with the keys from .e
 	STRIPE_WEBHOOK_SECRET=$$(docker run --rm -e STRIPE_API_KEY $(STRIPE_CLI) listen --print-secret) || \
 		{ echo "The Stripe CLI failed. Check STRIPE_SECRET_KEY in .env."; exit 1; }; \
 	export STRIPE_WEBHOOK_SECRET; \
-	$(COMPOSE) -f deploy/compose.stripe.yaml --env-file .env up --build --detach --wait --remove-orphans web worker redis stripe $(OBSERVERS)
+	$(COMPOSE) -f deploy/compose.stripe.yaml --env-file .env up --build --detach --wait --remove-orphans web worker redis mailpit stripe $(OBSERVERS)
 	@$(SHOW_OBSERVERS)
 
 .env:

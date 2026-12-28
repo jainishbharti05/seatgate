@@ -355,6 +355,41 @@ h1 {
   border-radius: var(--corner);
   background: var(--bg);
 }
+.field + p { margin: -6px 0 16px; }
+/* A slip of paper with six places. The digits are all equally wide, so the
+   lines below them can be drawn once for all. */
+.sent-to { overflow-wrap: anywhere; }
+.code-slip {
+  display: block;
+  margin-top: 8px;
+  padding: 14px 24px 16px;
+  background: var(--p);
+  mask:
+    radial-gradient(circle 8px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 8px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.field .code {
+  --digit: 1ch;
+  --space: 0.5ch;
+  width: calc(6 * (var(--digit) + var(--space)));
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: repeating-linear-gradient(90deg, currentColor 0 var(--digit), #0000 var(--digit) calc(var(--digit) + var(--space))) bottom left / 100% 2px no-repeat;
+  font-size: 2.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--space);
+  line-height: 1.3;
+}
+/* The slip would cut off an outline outside. */
+.field .code:focus-visible { outline: 0; }
+.code-slip:focus-within { outline: 3px solid var(--ink); outline-offset: -3px; }
+.sign-in-news { margin: 12px 0; }
+.sign-in-other { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 8px; }
+form .card-error { margin-bottom: 12px; }
 .action {
   width: 100%;
   min-height: 50px;

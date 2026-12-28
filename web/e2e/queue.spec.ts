@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { deleteEvents, newEvent, setRate, takeSeat } from "./database";
+import { signIn } from "./signIn";
 
 test.afterEach(deleteEvents);
 
@@ -8,7 +9,7 @@ async function askForSeat(browser: Browser, eventId: string, seat: number): Prom
   const page = await (await browser.newContext()).newPage();
   await page.goto(`/events/${eventId}`);
   await page.getByRole("button", { name: `Seat ${seat}`, exact: true }).click();
-  await page.getByLabel("Your email").fill(`${crypto.randomUUID()}@example.com`);
+  await signIn(page);
   await page.getByRole("button", { name: "Hold 1 seat" }).click();
   return page;
 }

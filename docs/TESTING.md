@@ -48,6 +48,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Rate limits:** four limiters on one Redis let exactly the allowed number through, and a Redis that is gone or silent doesn't open the limit or slow requests down.
 
+**Sign-in codes:** Go tests refuse a wrong, old or used code, and the right one after five wrong attempts. 20 guesses at the same moment count as five attempts, 20 people with the right code sign in once, and 20 requests for one address send five emails. **Emails** go to a real mail server in a container. Four workers send each one once, and one that a worker was sending when it was killed still arrives. The browser tests read the codes from the mailbox at localhost:8025. They also reload the page between asking and typing, and lose the answer to asking.
+
 **HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 
 **Browser:** `make test-browser` runs Playwright against the system that `make up` started, once at desktop and once at phone width. Only the admin tests skip the phone. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
@@ -74,7 +76,7 @@ k6 scripts in `loadtest/`. They talk to `fakepay`, not Stripe, because the sandb
 | `sale` | The same users with a lobby of 30 seconds and an admission rate of 1,500 per minute | Does the waiting room keep latency flat? |
 | `limits` | A few users going far too fast, then the same with Postgres paused and with Redis stopped | Do rate limits and 429 work, and can others still buy? |
 
-Each virtual user signs in, queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
+Each virtual user signs in with only an email, because `SKIP_SIGN_IN_CODE` is on for load tests. It then queues, reads the seat map, picks 1 to 4 seats close to other people's choices, retries on 409 with new seats, then pays (75%), cancels (10%) or walks away (15%).
 
 In `spike`, holds last 20 seconds and payments 60, instead of 5 and 10 minutes. Abandoned seats then come back while people still look for them, and a run takes about 2 minutes. `sale` uses the same times. Shoppers in `spike` pass through the waiting room, because a hold needs an admission token, but it lets everyone in at once. It is still the test without protection.
 

@@ -25,6 +25,19 @@ type BookingSeat struct {
 	BookingID uuid.UUID
 }
 
+type Email struct {
+	ID            uuid.UUID
+	Recipient     string
+	Subject       string
+	BodyText      string
+	BodyHtml      string
+	ExpiresAt     time.Time
+	Attempts      int32
+	NextAttemptAt time.Time
+	LastError     *string
+	CreatedAt     time.Time
+}
+
 type Event struct {
 	ID              uuid.UUID
 	StartsAt        time.Time
@@ -102,6 +115,16 @@ type Section struct {
 	Name       string
 	PriceCents int64
 	Position   int32
+}
+
+type SignInCode struct {
+	ID        uuid.UUID
+	Email     string
+	CodeHash  []byte
+	Attempts  int32
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
 }
 
 type Title struct {

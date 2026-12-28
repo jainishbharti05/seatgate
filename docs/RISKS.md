@@ -11,7 +11,7 @@
 | 5 | `fakepay` behaves differently from Stripe | Medium | A payment bug that load tests miss | The same stripe-go code runs against both, plus manual tests on the sandbox |
 | 6 | AWS resources are left running | None for now | Over $200 a month | Nothing was ever started. For anyone who does: budget alert, tags, `make aws-down`, `make aws-check` |
 | 7 | A Stripe key is committed to a public repository | Low | The key must be replaced | `.gitignore`, a secret scan, test keys only, no keys in CI |
-| 8 | Bots with many accounts | Certain in real life | Unfair queue | Documented limit of email-only sign-in |
+| 8 | Bots with many accounts | Certain in real life | Unfair queue | Each account needs its own email address. That slows them down and is documented as a limit. |
 
 ## Open questions, in order of importance
 

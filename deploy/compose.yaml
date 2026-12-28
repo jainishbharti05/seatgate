@@ -80,7 +80,11 @@ services:
   # The page people open: http://localhost:8080
   web:
     image: seatgate-web
-    build: ../web
+    build:
+      context: ../web
+      args:
+        # The page links to it, because the codes for signing in end up there.
+        VITE_MAILBOX_URL: http://localhost:8025
     ports: ["127.0.0.1:8080:80"]
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
@@ -94,15 +98,31 @@ services:
       start_period: 10s
       start_interval: 500ms
 
-  # Admits people from the waiting room, ends expired holds, processes webhooks
-  # and finishes payments. Without it seats can still be held by people who were
+  # Admits people from the waiting room, ends expired holds, processes webhooks,
+  # finishes payments and sends emails. Without it seats can still be held by people who were
   # admitted, but no purchase is confirmed.
   worker:
     <<: *seatgate
     command: ["worker"]
+    environment:
+      <<: *environment
+      SMTP_ADDR: mailpit:1025
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+
+  # Catches every email instead of delivering it. Read them, and the codes for
+  # signing in, at http://localhost:8025. They are gone after a restart.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    environment: {MP_DISABLE_VERSION_CHECK: "true"}
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 2s
+      start_period: 10s
+      start_interval: 500ms
 
   # Stands in for Stripe. It keeps payments in memory, so they are gone after a
   # restart. Its port is open because a shopper's browser pays there directly.

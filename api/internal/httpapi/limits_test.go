@@ -32,15 +32,19 @@ func limited(t *testing.T, limits httpapi.Limits) *client {
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialerRetries: 1})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return &client{t: t, cookies: map[string]string{}, api: httpapi.New(httpapi.Deps{
-		Logger: logger, Auth: accounts{}, Admin: newAdmin(t), Events: noSeats, Webhooks: anyWebhook{}, RateLimiter: ratelimit.New(rdb, logger), Limits: limits,
+		Logger: logger, Auth: accounts{}, SkipSignInCode: true, Admin: newAdmin(t), Events: noSeats, Webhooks: anyWebhook{}, RateLimiter: ratelimit.New(rdb, logger), Limits: limits,
 	})}
 }
 
 // accounts treats the email as the session, so these tests need no database.
 type accounts struct{}
 
-func (accounts) SignIn(_ context.Context, email string) (auth.User, error) {
+func (accounts) SignInWithoutCode(_ context.Context, email string) (auth.User, error) {
 	return auth.User{ID: uuid.MustParse(email), Email: email}, nil
+}
+func (accounts) RequestCode(context.Context, uuid.UUID, string) error { return nil }
+func (accounts) SignInWithCode(context.Context, uuid.UUID, string) (auth.User, error) {
+	return auth.User{}, auth.ErrWrongCode
 }
 func (accounts) User(_ context.Context, id uuid.UUID) (auth.User, error) {
 	return auth.User{ID: id, Email: "a@example.com"}, nil
@@ -111,6 +115,21 @@ func TestAnAccountHasOneLimitAcrossAddresses(t *testing.T) {
 	require.Equal(t, http.StatusOK, session(fast, "203.0.113.2").Code)
 	requireTooMany(t, session(fast, "203.0.113.3"), "rate_limited", 2)
 	require.Equal(t, http.StatusOK, session(other, "203.0.113.3").Code)
+}
+
+// Guessing codes and asking for them are counted apart, so that someone who
+// signs in properly needs only one of each.
+func TestCodesHaveTheSameLimitAsSigningIn(t *testing.T) {
+	c := limited(t, httpapi.Limits{IP: generous, SignIn: ratelimit.Limit{PerMinute: 1, Burst: 2}, User: generous})
+	id := uuid.New().String()
+	for range 2 {
+		require.Equal(t, http.StatusNoContent, c.do("POST", "/api/session/code", `{"id":"`+id+`","email":"a@example.com"}`).Code)
+	}
+	requireTooMany(t, c.do("POST", "/api/session/code", `{"id":"`+id+`","email":"a@example.com"}`), "rate_limited", 60)
+	for range 2 {
+		requireError(t, c.do("POST", "/api/session", `{"id":"`+id+`","code":"123456"}`), http.StatusUnprocessableEntity, "wrong_code")
+	}
+	requireTooMany(t, c.do("POST", "/api/session", `{"id":"`+id+`","code":"123456"}`), "rate_limited", 60)
 }
 
 func TestSigningInHasAStricterLimit(t *testing.T) {

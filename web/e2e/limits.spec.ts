@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { deleteEvents, newEvent } from "./database";
+import { signIn } from "./signIn";
 
 test.afterEach(deleteEvents);
 
@@ -15,7 +16,7 @@ const refuse = (route: Route, seconds: number) =>
 async function chooseSeat(page: Page, eventId: string) {
   await page.goto(`/events/${eventId}`);
   await page.getByRole("button", { name: "Seat 1", exact: true }).click();
-  await page.getByLabel("Your email").fill(`${crypto.randomUUID()}@example.com`);
+  await signIn(page);
 }
 
 const hold = (page: Page) => page.getByRole("button", { name: "Hold 1 seat" });

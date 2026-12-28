@@ -1,5 +1,5 @@
-// Package auth signs people in with an email address and nothing else.
-// docs/adr/0014-email-only-sign-in.md explains what that does not protect.
+// Package auth signs people in with a code that is sent to their email address.
+// docs/adr/0016-sign-in-with-an-email-code.md explains what that protects.
 package auth
 
 import (
@@ -41,29 +41,40 @@ type User struct {
 }
 
 type Service struct {
+	pool    *pgxpool.Pool
 	queries *store.Queries
 	key     []byte
 }
 
-// NewService signs sessions with key. Every api instance needs the same one.
+// NewService signs sessions and hashes codes with key. Every api instance needs the same one.
 func NewService(pool *pgxpool.Pool, key []byte) *Service {
-	return &Service{queries: store.New(pool), key: key}
+	return &Service{pool: pool, queries: store.New(pool), key: key}
 }
 
-// SignIn finds the user with this email, or creates one.
-func (s *Service) SignIn(ctx context.Context, email string) (User, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	// ParseAddress also accepts forms like "Name <a@example.com>", so the
-	// result has to be the same as the input.
-	parsed, err := mail.ParseAddress(email)
-	if err != nil || parsed.Address != email || len(email) > maxEmailLength {
-		return User{}, ErrInvalidEmail
+// SignInWithoutCode finds the user with this email, or creates one, and believes
+// that it is theirs. It is only for load tests and tests.
+func (s *Service) SignInWithoutCode(ctx context.Context, email string) (User, error) {
+	email, err := normalize(email)
+	if err != nil {
+		return User{}, err
 	}
 	user, err := s.queries.SignInUser(ctx, email)
 	if err != nil {
 		return User{}, fmt.Errorf("sign in: %w", err)
 	}
 	return User{ID: user.ID, Email: user.Email}, nil
+}
+
+// normalize returns the one way in which we write an email address.
+func normalize(email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	// ParseAddress also accepts forms like "Name <a@example.com>", so the
+	// result has to be the same as the input.
+	parsed, err := mail.ParseAddress(email)
+	if err != nil || parsed.Address != email || len(email) > maxEmailLength {
+		return "", ErrInvalidEmail
+	}
+	return email, nil
 }
 
 // User returns ErrNoSession if the user no longer exists.

@@ -29,11 +29,15 @@ tags:
 security:
   - session: []
 paths:
-  /api/session:
+  /api/session/code:
     post:
       tags: [session]
-      operationId: createSession
-      summary: Sign in with an email
+      operationId: requestCode
+      summary: Send a one-time code to an email address
+      description: |
+        The answer is the same whether or not the address has an account. The code
+        works once, for 10 minutes and 5 attempts, and only together with this
+        `id`. Repeating the request with the same `id` sends no second email.
       security: []
       requestBody:
         required: true
@@ -41,9 +45,41 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email]
+              required: [id, email]
               properties:
+                id: {type: string, format: uuid, description: A new one per code. Keep it for signing in.}
                 email: {type: string, format: email, maxLength: 254}
+      responses:
+        "204": {description: The email is on its way}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/CrossOrigin"}
+        "422":
+          description: "`idempotency_key_reused`. This `id` was used for another address."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          description: "`rate_limited`, or `too_many_codes` if this email address was sent 5 codes in the last hour."
+          headers: {Retry-After: {$ref: "#/components/headers/RetryAfter"}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  /api/session:
+    post:
+      tags: [session]
+      operationId: createSession
+      summary: Sign in with a code
+      description: |
+        Someone who signs in for the first time gets an account. With the setting
+        `SKIP_SIGN_IN_CODE`, which only the load tests have, `email` alone is
+        enough and the other two are left out.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string, format: uuid, description: The one that the code was asked for with}
+                code: {type: string, pattern: "^[0-9]{6}$"}
+                email: {type: string, format: email, maxLength: 254, description: Only for load tests}
       responses:
         "200":
           description: Signed in
@@ -52,6 +88,12 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}
         "400": {$ref: "#/components/responses/BadRequest"}
         "403": {$ref: "#/components/responses/CrossOrigin"}
+        "410":
+          description: "`code_ended`. The code was used, is older than 10 minutes, or was tried 5 times."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "422":
+          description: "`wrong_code`. It can be tried again."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429": {$ref: "#/components/responses/TooMany"}
     get:
       tags: [session]

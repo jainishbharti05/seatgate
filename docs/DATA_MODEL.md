@@ -602,6 +602,13 @@ RETURNING w.event_id, w.type, w.payload, w.attempts;
 UPDATE webhook_events SET processed_at = now() WHERE event_id = @event_id;
 ```
 
+## Sign-in codes and emails
+
+These two tables came with migration `00006`. [ADR 0016](adr/0016-sign-in-with-an-email-code.md) explains them.
+
+- `sign_in_codes` has one row per code that was asked for: its hash, the email address, the attempts and when it was used. The queries are in `api/db/queries/sign_in_codes.sql`. `TrySignInCode` counts the attempt and compares the hash in one `UPDATE`. The row lock makes guesses at the same moment wait for each other, so no more than five are ever compared. Rows are deleted after 2 hours.
+- `emails` has one row per email that is not sent yet. The worker leases rows as it does with webhooks and deletes each one after sending it.
+
 ## Seat map
 
 A hold that has expired but has not been swept already shows as available, because a request for that seat would succeed. `GET /api/holds/{id}` is stricter. A hold in `paying` shows as `expired` only once it has really ended, because until then its payment can still win.

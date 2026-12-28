@@ -120,3 +120,8 @@ export function deleteEvents() {
 export function seatIds(eventId: string): number[] {
   return sql(`SELECT id FROM seats WHERE event_id = '${eventId}' ORDER BY seat_number`).split("\n").map(Number);
 }
+
+/** Ages the codes for this address, because nobody wants to wait 10 minutes. */
+export function expireCodes(email: string) {
+  sql(`UPDATE sign_in_codes SET expires_at = now() WHERE email = '${email}'`);
+}
