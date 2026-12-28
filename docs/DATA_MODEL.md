@@ -408,7 +408,7 @@ What the code does with the locked hold:
 
 | Hold status | Action |
 | --- | --- |
-| `paying` | Book it, even if `expires_at` has just passed. Nobody else can own the seats until the hold's status changes, and we hold its lock. |
+| `paying` | Book it, even if `expires_at` has just passed. Nobody else can own the seats until the hold's status changes, and we hold its lock. If `booking_seats` still refuses a seat as sold, which the claims make impossible, release the hold and cancel the payment, because trying again can't help. |
 | `booked` | Duplicate event. Commit and do nothing. |
 | `expired`, `released` | The seats are gone. Make sure the payment is `cancel_pending`. No money has been taken. |
 | `paying`, but the amount or currency is wrong | Release the hold, which cancels the payment, and log an error. |

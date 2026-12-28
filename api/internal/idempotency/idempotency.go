@@ -41,6 +41,11 @@ type Request struct {
 //
 // T is a type parameter: Do works with any result that can be stored as JSON.
 func Do[T any](ctx context.Context, pool *pgxpool.Pool, r Request, work func(*store.Queries) (T, error)) (result T, replayed bool, err error) {
+	return DoTx(ctx, pool, r, func(tx pgx.Tx) (T, error) { return work(store.New(tx)) })
+}
+
+// DoTx is Do for work that has SQL of its own.
+func DoTx[T any](ctx context.Context, pool *pgxpool.Pool, r Request, work func(pgx.Tx) (T, error)) (result T, replayed bool, err error) {
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		claimed, err := q.ClaimIdempotencyKey(ctx, store.ClaimIdempotencyKeyParams{
@@ -59,7 +64,7 @@ func Do[T any](ctx context.Context, pool *pgxpool.Pool, r Request, work func(*st
 			return err
 		}
 
-		result, err = work(q)
+		result, err = work(tx)
 		if err != nil {
 			return err
 		}

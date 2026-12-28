@@ -17,6 +17,7 @@ seatgate/
       seatgate/           main.go: "api", "worker" and "migrate" commands
       fakepay/            runs the Stripe-shaped test server
       loadtest/           creates the event for a load test, keeps the live seat maps open and checks the results
+      lockbench/          steps of `make load-compare`, build tag "lockbench"
     internal/
       fakepay/            that server, which the Go tests also use directly
       idempotency/        runs a request once per key and replays its result
@@ -41,11 +42,12 @@ seatgate/
       migrations/         goose SQL files
       queries/            SQL that sqlc reads
   web/                    React, TypeScript, Vite. The waiting page is wait.html, without React.
-  loadtest/               k6 scripts and run.sh
+  loadtest/               k6 scripts, run.sh and compare.sh
   deploy/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
     compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
     compose.load.yaml     added by the `make load-...` commands: k6 and a separate database
+    compose.compare.yaml  added by `make load-compare`: the build with Redis locks
     compose.observability.yaml  added by OBSERVE=1: Jaeger, Prometheus, Grafana
     prometheus/           alert rules, their tests, and the check that fires one
     grafana/              the dashboard

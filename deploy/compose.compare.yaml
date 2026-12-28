@@ -1,0 +1,48 @@
+# Added to compose.yaml and compose.load.yaml by `make load-compare`. It builds
+# everything with the build tag lockbench, under other image names, and SEAT_OWNER
+# picks who decides who owns a seat. compare.sh runs it as a project of its own,
+# so its database and Redis are never yours.
+x-lockbench: &lockbench
+  image: seatgate-api-lockbench
+  build:
+    context: ../api
+    args: {TAGS: lockbench}
+
+services:
+  postgres:
+    ports: !reset []
+
+  # Without a file, so a restart loses everything. That stands for a server that
+  # is replaced, or for a replica that takes over without the latest writes.
+  redis:
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: !reset []
+
+  migrate:
+    <<: *lockbench
+
+  api:
+    <<: *lockbench
+    environment: {SEAT_OWNER: "${SEAT_OWNER:-}"}
+
+  worker:
+    <<: *lockbench
+    environment: {SEAT_OWNER: "${SEAT_OWNER:-}"}
+
+  web:
+    ports: !reset []
+
+  fakepay:
+    ports: !reset []
+
+  lockbench:
+    image: seatgate-lockbench
+    build:
+      context: ../api
+      target: lockbench
+      args: {TAGS: lockbench}
+    profiles: [load]
+    environment:
+      DATABASE_URL: postgres://seatgate:seatgate@postgres:5432/seatgate?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      SEAT_OWNER: ${SEAT_OWNER:-}

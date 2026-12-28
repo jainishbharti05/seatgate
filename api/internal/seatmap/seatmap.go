@@ -37,20 +37,31 @@ type Message struct {
 	Data  []byte
 }
 
+// Source says which seats an event has and who can still get them.
+type Source interface {
+	SeatStates(ctx context.Context, eventID uuid.UUID) ([]store.SeatStatesRow, error)
+	EventExists(ctx context.Context, eventID uuid.UUID) (bool, error)
+}
+
 // Hub has one feed for each event that someone is watching.
 type Hub struct {
-	ctx     context.Context
-	queries *store.Queries
-	logger  *slog.Logger
+	ctx    context.Context
+	source Source
+	logger *slog.Logger
 
 	mu    sync.Mutex // guards feeds and the viewers in them
 	feeds map[uuid.UUID]*feed
 }
 
-// NewHub returns a Hub that works until ctx is cancelled. Go advises against
-// keeping a context in a struct, but a feed outlives the request that starts it.
+// NewHub returns a Hub that reads the seats from Postgres. See NewHubFrom.
 func NewHub(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) *Hub {
-	return &Hub{ctx: ctx, queries: store.New(pool), logger: logger, feeds: map[uuid.UUID]*feed{}}
+	return NewHubFrom(ctx, store.New(pool), logger)
+}
+
+// NewHubFrom returns a Hub that works until ctx is cancelled. Go advises against
+// keeping a context in a struct, but a feed outlives the request that starts it.
+func NewHubFrom(ctx context.Context, source Source, logger *slog.Logger) *Hub {
+	return &Hub{ctx: ctx, source: source, logger: logger, feeds: map[uuid.UUID]*feed{}}
 }
 
 // feed is what one event's viewers share.
@@ -200,7 +211,7 @@ func (h *Hub) run(f *feed, eventID uuid.UUID) {
 func (h *Hub) read(ctx context.Context, eventID uuid.UUID) ([]store.SeatStatesRow, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	return h.queries.SeatStates(ctx, eventID)
+	return h.source.SeatStates(ctx, eventID)
 }
 
 func (h *Hub) firstRead(ctx context.Context, eventID uuid.UUID) ([]store.SeatStatesRow, error) {
@@ -209,7 +220,7 @@ func (h *Hub) firstRead(ctx context.Context, eventID uuid.UUID) ([]store.SeatSta
 	if err == nil && !exists {
 		ctx, cancel := context.WithTimeout(ctx, readTimeout)
 		defer cancel()
-		exists, err = h.queries.EventExists(ctx, eventID)
+		exists, err = h.source.EventExists(ctx, eventID)
 	}
 	switch {
 	case h.ctx.Err() != nil:

@@ -56,6 +56,8 @@ Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to 
 
 `make load-limits` sends far too many requests from one account and one address, and checks that they get 429 with `Retry-After` while others can still buy. It also pauses Postgres and stops Redis. It takes about a minute.
 
+`make load-compare` answers why Postgres owns the seats and not a lock in Redis. It sends the same crowd against both designs, normally, with slow payments and with a Redis restart. It takes about 20 minutes. Run `make down` first.
+
 `make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
