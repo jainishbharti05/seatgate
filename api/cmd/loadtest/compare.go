@@ -16,8 +16,7 @@ import (
 const (
 	// paidTooLate means that their time was over. It happens with every version.
 	paidTooLate = "paid_too_late"
-	// seatAlreadySold means that they were in time, or nearly, and someone else
-	// was sold the seats that they were promised.
+	// seatAlreadySold means that someone else has bought a seat of their hold.
 	seatAlreadySold = "seat_already_sold"
 )
 

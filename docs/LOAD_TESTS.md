@@ -2,6 +2,43 @@
 
 `make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
+## Day 12: Postgres holds or Redis locks
+
+`make load-compare SHOPPERS=2000` on the cloud machine, one run each on 2026-12-28, commit fca391c. 2,000 shoppers want 500 seats, and a payment has 30 seconds. [ADR 0010](adr/0010-redis-lock-comparison.md) says how the Redis versions work.
+
+| Who owns a seat | Run | Seats sold | Sold twice | Paid, seat already sold | Paid too late | Hold p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **A.** Postgres holds | normal | 500 | **0** | 0 | 0 | 3.5 / 26 ms |
+| | slow payments | 335 | **0** | 0 | 37 | 4.0 / 28 ms |
+| | slow payments, Redis restart | 365 | **0** | 0 | 19 | 3.6 / 29 ms |
+| **B.** Redis locks, checked by Postgres | normal | 500 | **0** | 0 | 0 | 2.3 / 34 ms |
+| | slow payments | 500 | **0** | 154 | 0 | 1.7 / 28 ms |
+| | slow payments, Redis restart | 486 | **0** | 224 | 0 | 3.8 / 40 ms |
+| **C.** Redis locks only | normal | 500 | **0** | 0 | 0 | 1.8 / 21 ms |
+| | slow payments | 500 | **191** | 0 | 0 | 1.8 / 27 ms |
+| | slow payments, Redis restart | 500 | **400** | 0 | 0 | 4.0 / 43 ms |
+
+No request failed on our side in any run. "Paid" means that the card was accepted. The money of those people was never taken.
+
+**Redis locks are fine until something goes wrong.** In the normal runs all three look the same. When payments are slow, locks end while people are still paying, and someone else gets the same seat. When Redis restarts empty, every lock is gone at once.
+
+**The constraint in Postgres is what prevents a double sale.** B and C differ only in that. But B finds out late: 154 and 224 people had their card accepted and then got no seats, because someone else had bought them. With Postgres holds that happened to nobody.
+
+**What A costs with slow payments.** It sold fewer seats. It ends a hold when its time is over, so slow people lose their seats, and by then many of the others had stopped looking after their minute. 37 and 19 people paid in the moment after their time ran out. B and C let people pay for up to 30 seconds longer, which sells more seats here and is also why so many clash. With a shorter extra time the "slow payments" rows would look better for them. The restart rows show locks lost in the middle of the payment time, which a shorter extra time doesn't prevent.
+
+**Speed.** For a crowd that wants 500 seats, it makes no difference that these runs can show. The p95 of the same hold code in B and C is 34 and 21 ms, so a difference of that size is chance. Measured without HTTP, 40 callers as fast as they can, 10 seconds each:
+
+| | Holds created and released per second | Taken seats refused per second |
+| --- | --- | --- |
+| A. Postgres holds | 1,482 | 5,539 |
+| B. Redis locks, checked by Postgres | 1,412 | 125,765 |
+| C. Redis locks only | 1,837 | 108,824 |
+
+- **Redis refuses about 20 times faster,** because a request for a taken seat never reaches Postgres. That is a real advantage. We don't need it yet: the live seat map already keeps most people from asking for taken seats, and the busiest run is far below 5,539 a second.
+- **Holding a seat is about as fast.** B and C run the same code for it, and still differ by 30%, so these numbers don't show a winner. The Redis versions write the same rows to Postgres, because payments need them. Without those rows they would be faster.
+
+An earlier trial with nearly the same code gave the same picture: 0 seats sold twice in A and B, and 227 and 373 in C.
+
 ## Day 8: live seat map and waiting room
 
 2026-12-28, one run each, 2,000 shoppers for 500 seats, commit fc958ef. The cloud machine (Linux on x86_64, 4 CPUs, 16 GB) ran everything, including k6. In `spike` everyone is let in at once. In `sale` there is a lobby, and then 1,500 people a minute are let in.
