@@ -1,4 +1,4 @@
-# Added to compose.yaml by `make load-spike` and `make load-sale`. Payments always go to fakepay.
+# Added to compose.yaml by the `make load-...` commands. Payments always go to fakepay.
 services:
   # Its own data, so thousands of made-up shoppers don't end up in yours.
   postgres:
@@ -7,9 +7,17 @@ services:
   redis:
     volumes: ["redis-load-data:/data"]
 
+  # All shoppers come from the address of k6, so the limits per address have to
+  # go. run.sh sets both to nothing for `limits`, which means the normal ones.
+  # The limit per account stays as it is.
+  api:
+    environment:
+      IP_LIMIT_PER_MINUTE: ${IP_LIMIT_PER_MINUTE-1000000}
+      SIGN_IN_LIMIT_PER_MINUTE: ${SIGN_IN_LIMIT_PER_MINUTE-1000000}
+
   fakepay:
     environment:
-      DECLINE_RATE: 0.05
+      DECLINE_RATE: ${FAKEPAY_DECLINE_RATE:-0.05}
 
   k6:
     image: grafana/k6:2.4.0

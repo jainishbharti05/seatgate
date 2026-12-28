@@ -25,6 +25,10 @@ type Config struct {
 	StripeSecretKey     string
 	StripeWebhookSecret string
 	StripeAPIBase       string
+	// How many requests and sign-ins one address may send. Load tests raise
+	// them, because all their shoppers share one address.
+	IPLimitPerMinute     int
+	SignInLimitPerMinute int
 }
 
 const minKeyLength = 32
@@ -71,6 +75,20 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		cfg.SecureCookies = !b
 	}
+	readLimit := func(name string, otherwise int) int {
+		text := getenv(name)
+		if text == "" {
+			return otherwise
+		}
+		n, err := strconv.Atoi(text)
+		if err != nil || n < 1 {
+			errs = append(errs, fmt.Errorf("%s must be a whole number above 0", name))
+		}
+		return n
+	}
+	// Generous, because a whole office or a phone network can share one address.
+	cfg.IPLimitPerMinute = readLimit("IP_LIMIT_PER_MINUTE", 1200)
+	cfg.SignInLimitPerMinute = readLimit("SIGN_IN_LIMIT_PER_MINUTE", 60)
 	// The message leaves the key out, because it could be a live one.
 	if key := cfg.StripeSecretKey; key != "" && !strings.HasPrefix(key, "sk_test_") && !strings.HasPrefix(key, "rk_test_") {
 		errs = append(errs, errors.New("STRIPE_SECRET_KEY must start with sk_test_ or rk_test_, live keys are refused"))

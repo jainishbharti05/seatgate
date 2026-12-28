@@ -2,7 +2,7 @@
 
 Reserved-seat ticketing in Go with a virtual waiting room, expiring seat holds and idempotent Stripe test payments. Load tested with k6 to show zero oversold seats under a traffic spike.
 
-**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. Rate limits and an admin page come next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
+**Status:** in progress. What runs today is a complete purchase in the browser: sign in with an email, hold seats against a timer, pay with a test card and get a confirmed booking. In load tests, 2,000 shoppers competed for 500 seats and [no seat was sold twice](docs/LOAD_TESTS.md). When too many people come at once, they [wait in line](docs/WAITING_ROOM.md) and are let in at a set rate. The seat map shows within a quarter of a second what others take. People and addresses that ask too often are told to wait. An admin page comes next. The [work plan](docs/WORK_PLAN.md) lists what comes next, and the [design](docs/README.md) is written down in full.
 
 ## Run it
 
@@ -49,6 +49,8 @@ Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to 
 `make load-spike` sends 1,000 shoppers for 500 seats at once, through nginx and two api instances. Afterwards it compares what each of them was told with Postgres and `fakepay`, and prints latencies. It takes about 2 minutes, needs only Docker and uses a database of its own. `make up` brings yours back.
 
 `make load-sale` sends the same crowd, but the event has a lobby and lets in 1,500 people a minute, so everyone waits in line. It also checks that nobody was let in faster than that. It takes about 2 to 4 minutes.
+
+`make load-limits` sends far too many requests from one account and one address, and checks that they get 429 with `Retry-After` while others can still buy. It also pauses Postgres and stops Redis. It takes about a minute.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.
 

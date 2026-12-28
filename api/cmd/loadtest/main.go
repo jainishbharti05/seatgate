@@ -38,7 +38,7 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
-	usage := errors.New("usage: loadtest event spike|sale | loadtest pages EVENT_ID | loadtest check EVENT_ID SHOPPERS RESULTS_FOLDER")
+	usage := errors.New("usage: loadtest event spike|sale|limits | loadtest pages EVENT_ID | loadtest check EVENT_ID SHOPPERS RESULTS_FOLDER")
 	if len(args) == 0 {
 		return usage
 	}
@@ -128,8 +128,9 @@ type sale struct {
 }
 
 var sales = map[string]sale{
-	"spike": {0, 100_000},             // no limit in practice
-	"sale":  {30 * time.Second, 1500}, // time for everyone to arrive before it opens
+	"spike":  {0, 100_000},             // no limit in practice
+	"sale":   {30 * time.Second, 1500}, // time for everyone to arrive before it opens
+	"limits": {0, 100_000},
 }
 
 // createEvent adds an event with 500 seats. Holds are short, so

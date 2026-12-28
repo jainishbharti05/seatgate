@@ -92,7 +92,7 @@ Each api instance runs one loop per event that someone is watching. Every 250 ms
 - On connecting, the browser gets a full `snapshot`, then `delta` messages. After a reconnect it gets a new snapshot, so there is nothing to replay.
 - A comment line is sent every 15 seconds. The load balancer closes idle connections after [60 seconds by default](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html).
 - A viewer whose connection is too slow for the changes gets a new snapshot instead of a growing backlog.
-- When an instance stops, it ends its streams at once and the browsers connect to the other one, each after a random 0.5 to 2.5 seconds.
+- When an instance stops, it ends its streams at once and the browsers connect to the other one, each after a random 0.5 to 2.5 seconds. After more failures in a row they wait longer, up to 40 seconds.
 - The page closes its stream while it is in the background. Without HTTPS a browser opens only 6 connections to a site, so forgotten tabs would block it.
 - The cost is 4 small queries per second per instance for a watched event, whether 10 or 10,000 people watch. A read took 0.7 ms for 500 seats in a planning test.
 
@@ -103,9 +103,9 @@ Each api instance runs one loop per event that someone is watching. Every 250 ms
 Protection is layered, cheapest first:
 
 1. **Static files.** The page itself doesn't touch the API.
-2. **Rate limits** per IP and per account.
+2. **Rate limits** per address and per account, listed below.
 3. **The waiting room** limits how many people can call the booking endpoints.
-4. **A limit on requests in progress** on booking endpoints, using chi's `ThrottleWithOpts`. When it is full, the API answers 429 with `Retry-After`.
+4. **A limit on requests in progress** on booking endpoints. When it is full, the API answers 429 with `Retry-After`.
 5. **Separate Postgres pools**, so seat map reads can't starve bookings.
 6. **Timeouts** on every query, lock wait and Stripe call.
 
@@ -117,14 +117,29 @@ Protection is layered, cheapest first:
 
 Two api instances and one worker use at most 56 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
 
-The booking request limit is 40 in progress with a short backlog, twice the pool size. It is a starting value to tune from the load test.
+**Rate limits**
+
+| Counted per | Requests per minute | At once |
+| --- | --- | --- |
+| Address, for everything under `/api` | 1,200 | 600 |
+| Address, for signing in | 60 | 30 |
+| Account, for everything after signing in | 120 | 60 |
+
+- The limits per address are generous, because an office or a phone network can share one. `IP_LIMIT_PER_MINUTE` and `SIGN_IN_LIMIT_PER_MINUTE` change them. An IPv6 address counts as its /64 network, because one customer has all of it.
+- The limit per account is twice what the page asks while it waits for a payment, so two open tabs are fine.
+- Redis holds the counts, so all api instances share them. If Redis doesn't answer within 100 ms, each instance counts in its own memory and tries Redis again once a second. With two instances, someone can then send up to twice as much.
+- Stripe's webhooks and the health checks are not limited.
+
+**The limit on requests in progress** is per api instance: 40 run, twice the size of the booking pool, and 40 more wait for up to a second. Everyone else gets 429 at once. Checkout has its own 40, because it waits for Stripe, and a slow Stripe must not stop people from holding seats.
+
+**In the browser**, a 429 is not an error at first. The page waits as long as `Retry-After` says plus up to half a second, and sends the same request with the same idempotency key. After 15 seconds it tells the visitor. The waiting page keeps asking and keeps the place.
 
 ## Security basics
 
 - Sessions are signed cookies with `HttpOnly`, `Secure` and `SameSite=Lax`. Only Docker Compose turns `Secure` off, because localhost has no HTTPS. Changing requests also go through Go's `http.CrossOriginProtection`.
 - Card details go from the browser to Stripe and never reach our server.
 - Webhook signatures are checked against the raw body. Requests larger than 64 KB are rejected.
-- The client IP is taken only from the header our own load balancer sets.
+- The client IP is the last entry of `X-Forwarded-For`, which our own load balancer sets. The api must not be reachable without one.
 - Stripe keys exist only in a local `.env`. The process refuses to start if the key doesn't begin with `sk_test_` or `rk_test_`.
 
 ## Observability

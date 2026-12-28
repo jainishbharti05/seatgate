@@ -2,7 +2,7 @@
 
 `make load-spike` and `make load-sale` run the tests and print these numbers for your machine. `make load-spike SHOPPERS=2000` changes the size of the crowd. [TESTING.md](TESTING.md) says what each shopper does and what is checked.
 
-## Today: live seat map and waiting room
+## Day 8: live seat map and waiting room
 
 2026-12-28, one run each, 2,000 shoppers for 500 seats, commit fc958ef. The cloud machine (Linux on x86_64, 4 CPUs, 16 GB) ran everything, including k6. In `spike` everyone is let in at once. In `sale` there is a lobby, and then 1,500 people a minute are let in.
 
@@ -22,7 +22,24 @@ Both goals are met: 150 ms for the p95 of a hold and 50 ms for a queue poll.
 
 **What the waiting room adds.** With 2,000 shoppers the system is no longer at its limit, so the waiting room has little left to protect. It halves the p95 of a hold. All 2,000 people had to wait, half of them more than 62 seconds and the longest 106. Nobody was let in faster than the rate allows.
 
-**The limit now is people opening the page.** With 4,000 shoppers in 10 seconds, the p95 of a hold is 207 ms and of loading the seat map 873 ms, still without an error or a seat sold twice. Everyone loads the whole seat map once, before the waiting room, so it doesn't help there. Many of these reads could share one answer. That is not built.
+**The limit now is people opening the page.** With 4,000 shoppers in 10 seconds, the p95 of a hold is 207 ms and of loading the seat map 873 ms, still without an error or a seat sold twice. Everyone loads the whole seat map once, before the waiting room, so it doesn't help there. Many of these reads could share one answer. That is not built. The rate limits don't change this, because everyone loads the map only once.
+
+## Day 9: with rate limits
+
+Every request now asks Redis whether its address may go on, and once more for the account. The same cloud machine, 2,000 shoppers, one run each on 2026-12-28, commit b340578:
+
+| | `spike` | `sale` |
+| --- | --- | --- |
+| Seats sold twice | **0** | **0** |
+| Seats sold | 500 | 500 |
+| Server errors | 0 of 10,541 requests | 0 of 64,168 requests |
+| Hold seats, p50 / p95 / p99 | 3.4 / 24 / 39 ms | 3.4 / 8.3 / 15 ms |
+| Load the seat map, p50 / p95 / p99 | 5.2 / 19 / 29 ms | 3.2 / 10 / 17 ms |
+| Join the line or ask for the place, p50 / p95 / p99 | 1.6 / 9.1 / 20 ms | 1.0 / 2.8 / 6.7 ms |
+
+That is slower than the day 8 numbers above, by about a millisecond in the middle and up to 11 ms in the p95 of a hold, and still far below the goals. It is one run each, so part of the difference can be chance.
+
+All shoppers share the address of k6, so the limits per address are raised to a million for these runs. The limit per account stays, and in `sale` no shopper reached it. That was not counted in `spike`. `make load-limits` tests the normal limits. It checks answers and publishes no latencies.
 
 ## Day 6, `spike`: everyone at once, no waiting room
 
@@ -47,7 +64,7 @@ The goal of 150 ms for the p95 of a hold is met except with 2,000 shoppers on th
 
 With 2,000 shoppers the cloud machine is out of CPU. The laptop has enough, so its limit is still unknown. Postgres spent 93% of its time on one query, the seat map, because every open page asks for all 500 seats every 2 seconds. Holds and payments together needed less than a tenth.
 
-The live seat map and the waiting room address this. The results are at the top.
+The live seat map and the waiting room address this. The day 8 results show by how much.
 
 ## Day 7, `spike` with the waiting room in the path
 

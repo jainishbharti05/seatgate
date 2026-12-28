@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -26,12 +28,20 @@ type apiError struct {
 	code    string
 	message string
 	details map[string]any // optional
+	// retryAfter is when it makes sense to ask again. 0 means we can't tell.
+	retryAfter time.Duration
 }
 
 func (e *apiError) Error() string { return e.code }
 
 func newError(status int, code, message string) *apiError {
 	return &apiError{status: status, code: code, message: message}
+}
+
+func tryLater(e *apiError, after time.Duration) *apiError {
+	answer := *e // a copy, because everyone shares the original
+	answer.retryAfter = after
+	return &answer
 }
 
 func invalidRequest(message string) *apiError {
@@ -43,7 +53,9 @@ var (
 	errMethodNotAllowed = newError(http.StatusMethodNotAllowed, "method_not_allowed", "This method is not supported here.")
 	errCrossOrigin      = newError(http.StatusForbidden, "cross_origin", "Requests from other websites are not allowed.")
 	errUnauthenticated  = newError(http.StatusUnauthorized, "unauthenticated", "Sign in first.")
-	errUnavailable      = newError(http.StatusServiceUnavailable, "unavailable", "The service is busy. Please try again shortly.")
+	errRateLimited      = newError(http.StatusTooManyRequests, "rate_limited", "That was too many requests in a short time. Wait a moment and try again.")
+	errOverCapacity     = newError(http.StatusTooManyRequests, "over_capacity", "Too many people are booking right now. Wait a moment and try again.")
+	errUnavailable      = tryLater(newError(http.StatusServiceUnavailable, "unavailable", "The service is busy. Please try again shortly."), 2*time.Second)
 	errInternal         = newError(http.StatusInternalServerError, "internal", "Something went wrong on our side.")
 )
 
@@ -132,8 +144,9 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if e.status >= http.StatusInternalServerError {
 		s.Logger.Error("request failed", "request_id", id, "error", err)
 	}
-	if e.status == http.StatusServiceUnavailable {
-		w.Header().Set("Retry-After", "2")
+	if e.retryAfter > 0 {
+		seconds := (e.retryAfter + time.Second - 1) / time.Second // rounded up
+		w.Header().Set("Retry-After", strconv.Itoa(int(seconds)))
 	}
 	body := map[string]any{"code": e.code, "message": e.message, "request_id": id}
 	if e.details != nil {
