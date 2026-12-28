@@ -1,6 +1,6 @@
 # Failure modes
 
-No row in this table leads to a seat being sold twice, because every sale goes through the same Postgres constraints.
+No row in this table leads to a seat being sold twice, because every sale goes through the same Postgres constraints. `make demo-failure` causes four of them during a sale: a dead api instance, missing webhooks, a dead worker and a Redis restart. [The results](LOAD_TESTS.md#day-13-parts-fail-during-a-sale) show how long each took to recover.
 
 | What fails | What the user sees | What the system does | How we detect it |
 | --- | --- | --- | --- |

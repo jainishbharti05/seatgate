@@ -58,6 +58,10 @@ Both use `fakepay`. `make test-stripe` makes the same calls to `fakepay` and to 
 
 `make load-compare` answers why Postgres owns the seats and not a lock in Redis. It sends the same crowd against both designs, normally, with slow payments and with a Redis restart. It takes about 20 minutes. Run `make down` first.
 
+`make demo-failure` kills an api instance, the worker and Redis during a sale and blocks the payment webhooks for a minute. It then shows how fast the line moved on each time, and that no seat was sold twice. It takes about 6 minutes.
+
+The load tests can also run on GitHub: Actions, "Load test", "Run workflow".
+
 `make up OBSERVE=1 check-alert` holds a seat and shows its trace, then stops the worker while people wait and checks that an alert fires. It takes 2 to 5 minutes. `make load-sale OBSERVE=1` shows a whole sale on the dashboard.
 
 `make web` serves the web app on localhost:5173 and reloads it as you edit.

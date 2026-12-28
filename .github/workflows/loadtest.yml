@@ -38,9 +38,9 @@ jobs:
           [ "$TEST" = demo-failure ] || SHOPPERS=${SHOPPERS:-2000}
           mkdir -p loadtest/results
           make "$TEST" SHOPPERS="$SHOPPERS" | tee loadtest/results/report.txt
-      - if: always()
+      - if: always() # without the lines of the image builds
         run: |
-          { echo '```text'; cat loadtest/results/report.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          { echo '```text'; sed '/^#[0-9]/d' loadtest/results/report.txt | cat -s; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - if: failure()
         run: docker compose -f deploy/compose.yaml logs >loadtest/results/services.log
       - if: always()
