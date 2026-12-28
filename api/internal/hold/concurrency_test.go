@@ -271,6 +271,8 @@ func churn(t *testing.T, pool *pgxpool.Pool, holds seatHolder, sweeper bool) chu
 	t.Helper()
 	const users, seatCount, blockSize, holdTime = 300, 400, 40, time.Second
 	eventID, seats := testdb.NewEvent(t, pool, int(holdTime.Seconds()), int(holdTime.Seconds()), seatCount)
+	// People buy here again and again, and the limit has its own tests.
+	testdb.Exec(t, pool, `UPDATE events SET max_seats_per_user = 1000 WHERE id = $1`, eventID)
 	till := newTill(t, pool, 0.1)
 
 	var made, bought, tooLate atomic.Int64

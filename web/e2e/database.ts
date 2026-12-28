@@ -9,8 +9,8 @@ const sql = (statement: string) =>
 
 const events: string[] = [];
 
-/** Creates an event with one row of ten seats and returns its id. */
-export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinute = 6000): string {
+/** Creates an event with one row of seats and returns its id. */
+export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinute = 6000, seats = 10): string {
   const eventId = sql(`
     WITH title AS (
       INSERT INTO titles (name, category) VALUES ('Browser test ' || gen_random_uuid(), 'concert') RETURNING id
@@ -25,7 +25,7 @@ export function newEvent(holdSeconds: number, paymentSeconds = 600, admitPerMinu
       SELECT id, 'Floor', 5000, 1 FROM event RETURNING id, event_id
     ), new_seats AS (
       INSERT INTO seats (event_id, section_id, row_label, seat_number)
-      SELECT event_id, id, 'A', n FROM section, generate_series(1, 10) n
+      SELECT event_id, id, 'A', n FROM section, generate_series(1, ${seats}) n
     )
     SELECT id FROM event`);
   events.push(eventId);
@@ -55,6 +55,20 @@ export function setRate(eventId: string, admitPerMinute: number) {
   sql(`UPDATE events SET admit_per_minute = ${admitPerMinute} WHERE id = '${eventId}'`);
 }
 
+export function openSaleIn(eventId: string, seconds: number) {
+  sql(`UPDATE events SET sale_starts_at = now() + interval '${seconds} seconds' WHERE id = '${eventId}'`);
+}
+
+/** Adds a second section with one row of three seats, for $30 each. */
+export function addBalcony(eventId: string) {
+  sql(`
+    WITH section AS (
+      INSERT INTO sections (event_id, name, price_cents, position) VALUES ('${eventId}', 'Balcony', 3000, 2) RETURNING id, event_id
+    )
+    INSERT INTO seats (event_id, section_id, row_label, seat_number)
+    SELECT event_id, id, 'A', n FROM section, generate_series(1, 3) n`);
+}
+
 /** Holds a seat for someone else, without going through the page. */
 export function takeSeat(eventId: string, seat: number) {
   sql(`
@@ -66,6 +80,25 @@ export function takeSeat(eventId: string, seat: number) {
     )
     INSERT INTO seat_claims (hold_id, seat_id)
     SELECT hold.id, seats.id FROM hold, seats WHERE event_id = '${eventId}' AND seat_number = ${seat}`);
+}
+
+/** Sells the first seats of an event, up to this number, to someone with an account. */
+export function sellFirstSeats(eventId: string, seats: number, email: string) {
+  sql(`
+    WITH hold AS (
+      INSERT INTO holds (event_id, user_id, status, total_cents, expires_at)
+      SELECT '${eventId}', id, 'booked', ${seats * 5000}, now() FROM users WHERE email = '${email}' RETURNING *
+    ), sold AS (
+      SELECT id FROM seats WHERE event_id = '${eventId}' AND seat_number <= ${seats}
+    ), claims AS (
+      INSERT INTO seat_claims (hold_id, seat_id) SELECT hold.id, sold.id FROM hold, sold
+    ), booking AS (
+      INSERT INTO bookings (hold_id, event_id, user_id, status, total_cents)
+      SELECT id, event_id, user_id, 'confirmed', total_cents FROM hold RETURNING id
+    ), booked AS (
+      INSERT INTO booking_seats (seat_id, booking_id) SELECT sold.id, booking.id FROM sold, booking
+    )
+    INSERT INTO tickets (seat_id, booking_id) SELECT sold.id, booking.id FROM sold, booking`);
 }
 
 /** Sells a seat to someone else. */

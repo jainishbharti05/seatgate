@@ -52,6 +52,7 @@ type Event struct {
 	CreatedAt       time.Time
 	TitleID         uuid.UUID
 	VenueID         uuid.UUID
+	MaxSeatsPerUser int32
 }
 
 type Hold struct {

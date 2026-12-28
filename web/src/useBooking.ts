@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { enter, forgetAdmission } from "./admission";
-import { api, ApiError, isTooMany, isUnanswered, serverNow, type Checkout, type Event, type Hold, type Seat, type SeatMap, type SeatStates, type User } from "./api";
+import { api, ApiError, isTooMany, isUnanswered, serverNow, type Checkout, type Event, type Hold, type Order, type Seat, type SeatMap, type SeatStates, type User } from "./api";
 import { forgetErrand, readErrand, saveErrand, waitingPath } from "./errand";
 import { count } from "./format";
 import { watchSeats } from "./liveSeats";
@@ -40,6 +40,15 @@ function withStates(map: SeatMap, changes: SeatStates): SeatMap {
   };
 }
 
+/** Someone's seats for an event. The server counts the same way, and has the last word. */
+const countBooked = (orders: Order[], eventId: string) =>
+  orders
+    .filter((order) => order.event.id === eventId && (order.status === "confirmed" || order.status === "pending_capture"))
+    .reduce((sum, order) => sum + order.seats.length, 0);
+
+/** What the visitor asked for when they let us find seats. */
+export type Wish = { count: number; sectionId?: number };
+
 /** Everything the event page knows and can do. */
 export function useBooking(eventId: string) {
   const [event, setEvent] = useState<Event>();
@@ -54,6 +63,10 @@ export function useBooking(eventId: string) {
   const [authorized, setAuthorized] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [booked, setBooked] = useState(0);
+  const [wish, setWish] = useState<Wish>({ count: 2 });
+  // Set while the chosen seats are the ones that we found.
+  const [found, setFound] = useState<Wish>();
 
   // The last attempt to hold seats, kept until the server has clearly
   // answered. Trying the same seats again then uses the same key, so an answer
@@ -199,15 +212,61 @@ export function useBooking(eventId: string) {
     if (payingId && !hasCheckout) void startCheckout(latestHold.current!);
   }, [payingId, hasCheckout, startCheckout]);
 
-  const maxSeats = event?.max_seats_per_hold ?? 0;
+  // After a purchase, someone can buy again on this page.
+  const userId = user?.id;
+  const holding = hold !== undefined;
+  useEffect(() => {
+    if (!userId) return setBooked(0);
+    if (holding) return;
+    let stopped = false;
+    // Without an answer, the server still refuses what is too much.
+    api.listOrders().then((orders) => !stopped && setBooked(countBooked(orders, eventId)), () => {});
+    return () => {
+      stopped = true;
+    };
+  }, [userId, holding, eventId]);
+
+  const maxSeats = event ? Math.max(0, Math.min(event.max_seats_per_hold, event.max_seats_per_user - booked)) : 0;
   const toggle = useCallback((seatId: number) => {
     setNotice(undefined);
+    setFound(undefined);
     setSelected((before) => {
       const after = new Set(before);
       if (!after.delete(seatId) && after.size < maxSeats) after.add(seatId);
       return after;
     });
   }, [maxSeats]);
+
+  /** Chooses free seats side by side, and others than those that are chosen now. */
+  async function findSeats(wish: Wish) {
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const groups = await api.suggestSeats(eventId, wish.count, wish.sectionId);
+      const group = groups.find((ids) => ids.some((id) => !latestSelected.current.has(id)));
+      if (group) {
+        setSelected(new Set(group));
+        setFound(wish);
+      } else if (groups.length > 0) {
+        setNotice("These are the only ones side by side.");
+      } else {
+        const section = latestMap.current?.sections.find((s) => s.id === wish.sectionId);
+        setNotice(wish.count === 1
+          ? `No seat is free${section ? ` in ${section.name}` : ""} right now.`
+          : `No row${section ? ` in ${section.name}` : ""} has ${wish.count} free seats side by side. Try fewer, or pick them on the map.`);
+      }
+    } catch (error) {
+      setNotice(isTooMany(error) ? error.message : "The seats could not be looked up. Try again, or pick them on the map.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startAgain() {
+    setNotice(undefined);
+    setFound(undefined);
+    setSelected(new Set());
+  }
 
   /** Goes to the waiting page, which comes back here when it's their turn. */
   function waitInLine() {
@@ -250,7 +309,9 @@ export function useBooking(eventId: string) {
         }
       }
       attempt.current = undefined;
-      setSelected(new Set());
+      latestSelected.current = new Set(); // now, so that dropTakenSeats doesn't take our own seats for lost ones
+      setFound(undefined);
+      setSelected(latestSelected.current);
     } catch (error) {
       if (isUnanswered(error)) {
         setNotice(isTooMany(error) ? error.message : "The server didn't answer. Try again, you won't hold the seats twice.");
@@ -261,6 +322,11 @@ export function useBooking(eventId: string) {
       if (code === "hold_exists" && details.hold_id) {
         await loadHold(details.hold_id).catch(() => {});
         setNotice("You already hold these seats. Release them to pick others.");
+      } else if (code === "seat_limit" && details.limit !== undefined && details.booked !== undefined) {
+        const left = details.limit - details.booked;
+        setBooked(details.booked);
+        if (left <= 0) setSelected(new Set());
+        setNotice(`You already have ${count(details.booked, "seat")} for this show, and one person can have ${details.limit}.${left > 0 ? ` Keep ${left} of these at most.` : ""}`);
       } else if (code === "seats_unavailable") {
         setNotice(`${seatIds.length === 1 ? "This seat was" : `One or more of these ${count(seatIds.length, "seat")} was`} just taken. Pick again.`);
       } else if (code === "unauthenticated") {
@@ -319,8 +385,8 @@ export function useBooking(eventId: string) {
   }
 
   return {
-    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy,
-    toggle, holdSeats, release, signOut,
+    event, seatMap, loadError, user, selected, hold, checkout, authorized, notice, busy, booked, maxSeats, wish, setWish, found,
+    toggle, findSeats, startAgain, holdSeats, release, signOut,
     pay: () => hold && startCheckout(hold),
     onAuthorized: useCallback(() => setAuthorized(true), []),
     buyMore: () => setHold(undefined),

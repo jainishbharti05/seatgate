@@ -20,3 +20,4 @@
 | [0016](0016-sign-in-with-an-email-code.md) | Sign in with a code sent by email | Not in the brief. Added with the second set of features. |
 | [0017](0017-signed-ticket-codes.md) | A signed code on each ticket | Not in the brief. Added with the second set of features. |
 | [0018](0018-one-scan-per-ticket.md) | One scan per ticket, decided by Postgres | Not in the brief. Added with the second set of features. |
+| [0019](0019-a-limit-per-person.md) | Ten seats per person, counted after the hold is inserted | Not in the brief. Added with the second set of features. |

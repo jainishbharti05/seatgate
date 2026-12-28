@@ -12,6 +12,27 @@ import (
 	"uuid"
 )
 
+const countBookedSeats = `-- name: CountBookedSeats :one
+SELECT count(*)
+FROM bookings b JOIN booking_seats bs ON bs.booking_id = b.id
+WHERE b.user_id = $1 AND b.event_id = $2
+  AND b.status IN ('pending_capture', 'confirmed')
+`
+
+type CountBookedSeatsParams struct {
+	UserID  uuid.UUID
+	EventID uuid.UUID
+}
+
+// The seats of an event that someone has bought. It has to run after InsertHold,
+// see docs/DATA_MODEL.md. A booking counts from the moment the card is accepted.
+func (q *Queries) CountBookedSeats(ctx context.Context, arg CountBookedSeatsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBookedSeats, arg.UserID, arg.EventID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTakenSeats = `-- name: CountTakenSeats :one
 SELECT count(*)
 FROM seat_claims c
@@ -123,12 +144,13 @@ func (q *Queries) GetHold(ctx context.Context, arg GetHoldParams) (GetHoldRow, e
 
 const holdRules = `-- name: HoldRules :one
 
-SELECT hold_seconds, max_seats_per_hold FROM events WHERE id = $1
+SELECT hold_seconds, max_seats_per_hold, max_seats_per_user FROM events WHERE id = $1
 `
 
 type HoldRulesRow struct {
 	HoldSeconds     int32
 	MaxSeatsPerHold int32
+	MaxSeatsPerUser int32
 }
 
 // The order of these statements, and why they are safe when many requests run
@@ -136,7 +158,7 @@ type HoldRulesRow struct {
 func (q *Queries) HoldRules(ctx context.Context, eventID uuid.UUID) (HoldRulesRow, error) {
 	row := q.db.QueryRow(ctx, holdRules, eventID)
 	var i HoldRulesRow
-	err := row.Scan(&i.HoldSeconds, &i.MaxSeatsPerHold)
+	err := row.Scan(&i.HoldSeconds, &i.MaxSeatsPerHold, &i.MaxSeatsPerUser)
 	return i, err
 }
 

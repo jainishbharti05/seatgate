@@ -5,6 +5,7 @@
 | Claim | Proof |
 | --- | --- |
 | No seat is sold twice | Go concurrency tests on real Postgres, k6 totals compared with the database, the failure demo |
+| Nobody gets more than ten seats for one show | Requests that race a payment of the same person, on real Postgres |
 | One ticket lets in one person | 50 scans at the same moment on real Postgres |
 | Holds end on time | A test that measures when a seat can be taken again. The limit is 1 second after `expires_at`. |
 | Retrying is safe | The same request sent 50 times in parallel, and crashes injected at each step of a payment |
@@ -24,6 +25,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 5. An expired hold and a new request arrive together. One owner results.
 6. The sweeper and a payment confirmation race for the same hold. Either it is booked or it is expired and the payment cancelled, never both.
 7. 50 parallel requests with one idempotency key give one hold and identical responses.
+8. Someone asks for 6 more seats in 12 tabs while 6 others of theirs are being paid, 30 times. None gets through. A version that counts first and inserts later must let some through.
+9. One person buys in 20 tabs as fast as they can, with real payments, and ends up with exactly ten seats.
 
 **Test the tests.** Test 3 also runs against a deliberately broken version that checks and then inserts, without the index or locks. That run must report oversold seats. If it doesn't, the test is too weak to prove anything. The test counts two things from what each user was told, not from the database: seats bought by two people, and seats held by two people at the same moment. The second happens far more often in the broken version, so it is the more sensitive check.
 
@@ -54,6 +57,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 **Tickets:** the code on a ticket is read back from the QR code by another library. Every changed character makes a code invalid, and so does another key. A booking gets its tickets and one email when the money is taken, and none if the capture is refused. The crash tests also count tickets and emails, and one test upgrades a database with old bookings.
 
 **The gate** (`make test-gate`)**:** 50 scans of one ticket at the same moment let in one person, 20 times in a row, and the other 49 hear that it was used. The same race against a version that looks first and marks later must let in more than one. The same scan sent twice gets the same answer. A ticket for another event stays unused, and a ticket that wasn't paid is not valid. In the browser, Chromium plays a film of a real ticket instead of a camera: the ticket is let in, stays in view without a second scan, goes away, comes back and is refused. Other tests type codes, lose the answer to a scan and block the camera. A real camera is tried by hand.
+
+**Seats side by side:** Go tests draw small halls and check which seats are suggested: the middle of the front, rather a row back than at the wall, never across a taken seat or a gap, and groups that share no seat. In the browser, someone finds seats, asks for others, holds them and compares the order summary.
 
 **HTTP:** responses are validated against `openapi.yaml`, and one test compares its list of endpoints with the router's, so the file can't drift from the code.
 

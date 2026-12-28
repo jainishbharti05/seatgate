@@ -2,7 +2,7 @@
 -- at once, is explained in docs/DATA_MODEL.md.
 
 -- name: HoldRules :one
-SELECT hold_seconds, max_seats_per_hold FROM events WHERE id = @event_id;
+SELECT hold_seconds, max_seats_per_hold, max_seats_per_user FROM events WHERE id = @event_id;
 
 -- name: CountTakenSeats :one
 -- A cheap early check that takes no locks. Correctness does not depend on it.
@@ -63,6 +63,14 @@ INSERT INTO holds (event_id, user_id, total_cents, expires_at)
 VALUES (@event_id, @user_id, @total_cents, now() + make_interval(secs => @hold_seconds::int))
 ON CONFLICT (event_id, user_id) WHERE status IN ('active', 'paying') DO NOTHING
 RETURNING id, status, expires_at;
+
+-- name: CountBookedSeats :one
+-- The seats of an event that someone has bought. It has to run after InsertHold,
+-- see docs/DATA_MODEL.md. A booking counts from the moment the card is accepted.
+SELECT count(*)
+FROM bookings b JOIN booking_seats bs ON bs.booking_id = b.id
+WHERE b.user_id = @user_id AND b.event_id = @event_id
+  AND b.status IN ('pending_capture', 'confirmed');
 
 -- name: InsertSeatClaims :execrows
 -- Fewer rows than seats means one of them is taken. Roll back everything.

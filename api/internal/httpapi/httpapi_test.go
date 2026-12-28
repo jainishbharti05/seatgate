@@ -49,6 +49,33 @@ func TestGetSeatsMatchesTheOpenAPIFile(t *testing.T) {
 	require.Equal(t, 500, seats)
 }
 
+func TestSeatsTogether(t *testing.T) {
+	pool := testdb.Pool(t)
+	api := newAPI(event.NewService(pool))
+	eventID, seats := testdb.NewEvent(t, pool, 300, 600, 3)
+	path := "/api/events/" + eventID.String() + "/seats/together"
+
+	req, res := get(t, api, path+"?count=3")
+	require.Equal(t, http.StatusOK, res.Code)
+	requireMatchesOpenAPI(t, req, res)
+	want, err := json.Marshal(map[string]any{"groups": [][]int64{seats}})
+	require.NoError(t, err)
+	require.JSONEq(t, string(want), res.Body.String())
+
+	// A section that this event doesn't have, and more seats than there are.
+	for _, query := range []string{"?count=2&section_id=9999999", "?count=4"} {
+		req, res = get(t, api, path+query)
+		requireMatchesOpenAPI(t, req, res)
+		require.JSONEq(t, `{"groups":[]}`, res.Body.String())
+	}
+	for _, query := range []string{"", "?count=0", "?count=11", "?count=two", "?count=2&section_id=x"} {
+		_, res = get(t, api, path+query)
+		requireError(t, res, http.StatusBadRequest, "invalid_request")
+	}
+	_, res = get(t, api, "/api/events/"+uuid.New().String()+"/seats/together?count=2")
+	requireError(t, res, http.StatusNotFound, "not_found")
+}
+
 func TestUnknownOrMalformedEventIsNotFound(t *testing.T) {
 	api := newAPI(event.NewService(testdb.Pool(t)))
 
@@ -77,9 +104,12 @@ type events func(context.Context) (event.SeatMap, error)
 func (f events) SeatMap(ctx context.Context, _ uuid.UUID) (event.SeatMap, error) { return f(ctx) }
 func (f events) List(context.Context) ([]event.Event, error)                     { panic("not used") }
 func (f events) Get(context.Context, uuid.UUID) (event.Event, error)             { panic("not used") }
-func (f events) Create(context.Context, event.New) (event.Event, bool, error)    { panic("not used") }
-func (f events) SetRate(context.Context, uuid.UUID, int32) (event.Event, error)  { panic("not used") }
-func (f events) Sales(context.Context, uuid.UUID) (event.Sales, error)           { panic("not used") }
+func (f events) SeatsTogether(context.Context, uuid.UUID, int, int64) ([][]int64, error) {
+	panic("not used")
+}
+func (f events) Create(context.Context, event.New) (event.Event, bool, error)   { panic("not used") }
+func (f events) SetRate(context.Context, uuid.UUID, int32) (event.Event, error) { panic("not used") }
+func (f events) Sales(context.Context, uuid.UUID) (event.Sales, error)          { panic("not used") }
 
 // newAPI is for tests that only read events.
 func newAPI(events httpapi.Events) http.Handler {

@@ -49,6 +49,7 @@ func NewHolds(pool *pgxpool.Pool, rdb *redis.Client) *Holds {
 type rules struct {
 	lifetime time.Duration
 	maxSeats int
+	perUser  int
 	prices   map[int64]int64 // cents by seat id
 }
 
@@ -63,7 +64,7 @@ func (s *Holds) rules(ctx context.Context, eventID uuid.UUID) (*rules, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &rules{time.Duration(row.HoldSeconds) * time.Second, int(row.MaxSeatsPerHold), map[int64]int64{}}
+	r := &rules{time.Duration(row.HoldSeconds) * time.Second, int(row.MaxSeatsPerHold), int(row.MaxSeatsPerUser), map[int64]int64{}}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id, sec.price_cents FROM seats s JOIN sections sec ON sec.id = s.section_id
 		WHERE s.event_id = $1`, eventID)
@@ -127,7 +128,7 @@ func (s *Holds) CreateOnce(ctx context.Context, key string, eventID, userID uuid
 	h, replayed, err = idempotency.DoTx(ctx, s.pool, idempotency.Request{
 		UserID: userID, Key: key, Endpoint: "create_hold", Hash: request[:], Status: http.StatusCreated,
 	}, func(tx pgx.Tx) (hold.Hold, error) {
-		expiresAt, err := record(ctx, tx, holdID, eventID, userID, seatIDs, total, r.lifetime)
+		expiresAt, err := record(ctx, tx, holdID, eventID, userID, seatIDs, total, r)
 		return hold.Hold{
 			ID: holdID, EventID: eventID, Status: "active", SeatIDs: seatIDs,
 			TotalCents: total, Currency: "usd", ExpiresAt: expiresAt.UTC(),
@@ -142,7 +143,7 @@ func (s *Holds) CreateOnce(ctx context.Context, key string, eventID, userID uuid
 // record writes the rows that payments need. The locks were taken before, so
 // the seats that it finds unsold can only be sold by this hold, for as long as
 // the locks last.
-func record(ctx context.Context, tx pgx.Tx, holdID, eventID, userID uuid.UUID, seatIDs []int64, cents int64, lifetime time.Duration) (expiresAt time.Time, err error) {
+func record(ctx context.Context, tx pgx.Tx, holdID, eventID, userID uuid.UUID, seatIDs []int64, cents int64, r *rules) (expiresAt time.Time, err error) {
 	var sold bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM booking_seats WHERE seat_id = ANY($1::bigint[]))`, seatIDs).Scan(&sold)
 	if err != nil {
@@ -163,7 +164,7 @@ func record(ctx context.Context, tx pgx.Tx, holdID, eventID, userID uuid.UUID, s
 		INSERT INTO holds (id, event_id, user_id, total_cents, expires_at)
 		VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
 		ON CONFLICT (event_id, user_id) WHERE status IN ('active', 'paying') DO NOTHING
-		RETURNING expires_at`, holdID, eventID, userID, cents, lifetime.Seconds()).Scan(&expiresAt)
+		RETURNING expires_at`, holdID, eventID, userID, cents, r.lifetime.Seconds()).Scan(&expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		openID, err := q.OpenHoldID(ctx, store.OpenHoldIDParams{EventID: eventID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -175,6 +176,9 @@ func record(ctx context.Context, tx pgx.Tx, holdID, eventID, userID uuid.UUID, s
 		return time.Time{}, &hold.ExistsError{HoldID: openID}
 	}
 	if err != nil {
+		return time.Time{}, err
+	}
+	if err := hold.CheckSeatLimit(ctx, q, eventID, userID, len(seatIDs), r.perUser); err != nil {
 		return time.Time{}, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO seat_claims (hold_id, seat_id) SELECT $1, unnest($2::bigint[])`, holdID, seatIDs)

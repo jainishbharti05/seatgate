@@ -333,7 +333,10 @@ a.link { display: inline-flex; align-items: center; }
   line-height: 1.1;
 }
 .countdown-low { color: var(--alert); }
+.side h2:focus { outline: 0; } /* it only gets the focus so that it is read out */
 .seat-list { margin: 14px 0 20px; }
+.seat-list dt { font-weight: 700; }
+.seat-list dt span { display: block; font-weight: 400; }
 .seat-list div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .seat-list dd { font-variant-numeric: tabular-nums; }
 .seat-list .total {
@@ -342,6 +345,74 @@ a.link { display: inline-flex; align-items: center; }
   border-top: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   font-weight: 700;
 }
+.choose-again { display: flex; gap: 24px; margin: -14px 0 8px; }
+.side .at-most { margin: 0 0 14px; }
+.action.spaced { margin-top: 16px; }
+
+/* How many seats: a slip of paper with a row of seats, and the visitor punches
+   as many as they need. */
+.finder { margin-top: 18px; }
+.finder fieldset { margin: 0; padding: 0; border: 0; }
+.finder legend { margin-bottom: 8px; padding: 0; }
+.how-many {
+  display: flex;
+  justify-content: center;
+  padding: 8px 14px;
+  background: var(--p);
+  mask:
+    radial-gradient(circle 8px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 8px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.how-many label { position: relative; display: grid; flex: 0 1 48px; place-items: center; height: 48px; cursor: pointer; }
+.how-many input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.how-many span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid light-dark(color-mix(in srgb, var(--ink) 50%, transparent), transparent);
+  border-radius: var(--corner);
+  background: light-dark(#fff, color-mix(in srgb, var(--p) 48%, #fff));
+  color: #17161a;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.25s var(--settle), border-radius 0.25s, background-color 0.25s;
+}
+.how-many .punched span { border-color: transparent; border-radius: 50%; background: var(--ink); color: var(--bg); transform: scale(0.9); }
+.how-many input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
+.finder-end { display: flex; gap: 10px; margin-top: 10px; }
+.finder-end select {
+  flex: 1 1 50%;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ink);
+  border-radius: var(--corner);
+  background: var(--bg);
+}
+.finder-end .action { flex: 1 1 50%; padding-inline: 12px; }
+
+/* The order is the ticket before it is paid, so its stub is still on. */
+.summary { margin: 14px 0 12px; }
+.summary > div {
+  --notch: 8px;
+  padding: 18px 20px;
+  background: var(--p);
+}
+.summary > div:first-child {
+  mask:
+    radial-gradient(circle var(--notch) at 0 100%, #0000 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 100%, #0000 98%, #000) right / 51% 100% no-repeat;
+}
+.summary > div:last-child {
+  border-top: 2px dashed var(--bg);
+  mask:
+    radial-gradient(circle var(--notch) at 0 0, #0000 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 0, #0000 98%, #000) right / 51% 100% no-repeat;
+}
+.summary h3 { margin-bottom: 6px; font-size: 1.4rem; line-height: 1.1; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: break-word; }
+.summary .seat-list { margin: 0; }
+.side .terms { margin: 0 0 16px; font-size: 0.95rem; }
+
 .notice:not(:empty) { margin-top: 16px; }
 
 /* Forms */
@@ -502,6 +573,11 @@ a.action { display: inline-grid; place-items: center; text-align: center; text-d
     border-top: 2px solid var(--ink);
     background: var(--bg);
   }
+  /* Now the order matters more than the map, which moves below it. */
+  .side-held { position: static; order: 1; max-height: none; border: 0; padding-top: 0; }
+  .event .hall { order: 2; }
+  .side:not(.side-held) { order: 3; }
+  .seat { scroll-margin-block: 80px 55vh; } /* the panel covers the lower part */
   .countdown { font-size: 2.6rem; }
   .venue { grid-template-columns: minmax(0, 1fr); }
 }
