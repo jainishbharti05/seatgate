@@ -10,7 +10,7 @@ One queue entry per account and per-account limits need accounts. Building real 
 
 ## Decision
 
-Entering an email creates or finds a user and sets a signed session cookie that lasts 24 hours. There is no password and no verification. The admin has a username and a password hash in the configuration.
+Entering an email creates or finds a user and sets a signed session cookie that lasts 24 hours. There is no password and no verification. The admin has a username and a password hash in the configuration, and a session of 12 hours.
 
 ## Alternatives
 

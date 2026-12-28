@@ -123,6 +123,7 @@ Two api instances and one worker use at most 56 connections. Check this against 
 | --- | --- | --- |
 | Address, for everything under `/api` | 1,200 | 600 |
 | Address, for signing in | 60 | 30 |
+| Address, for signing in as admin | 10 | 10 |
 | Account, for everything after signing in | 120 | 60 |
 
 - The limits per address are generous, because an office or a phone network can share one. `IP_LIMIT_PER_MINUTE` and `SIGN_IN_LIMIT_PER_MINUTE` change them. An IPv6 address counts as its /64 network, because one customer has all of it.
@@ -133,6 +134,17 @@ Two api instances and one worker use at most 56 connections. Check this against 
 **The limit on requests in progress** is per api instance: 40 run, twice the size of the booking pool, and 40 more wait for up to a second. Everyone else gets 429 at once. Checkout has its own 40, because it waits for Stripe, and a slow Stripe must not stop people from holding seats.
 
 **In the browser**, a 429 is not an error at first. The page waits as long as `Retry-After` says plus up to half a second, and sends the same request with the same idempotency key. After 15 seconds it tells the visitor. The waiting page keeps asking and keeps the place.
+
+## Admin page
+
+`/admin` creates events, changes the admission rate and shows the queue and the sales. Its code is a separate file that shoppers don't load.
+
+- There is one admin. The name and a bcrypt hash of the password come from the configuration. Without a hash nobody can sign in.
+- The session is a signed cookie like the shoppers' one, but it lasts 12 hours, is sent only to `/api/admin`, and ends when the password changes. Signing out deletes it from the browser. A copy of it would work until it ends, because the server stores no sessions.
+- The browser chooses the id of a new event. If the answer gets lost, sending it again finds the event instead of making a second one.
+- An event has at most 5,000 seats. Load tests cover 500, so test a larger one before you rely on it.
+- The page asks for new numbers one second after the last answer. The sales come from Postgres and the queue from Redis, so without Redis the sales are still there.
+- A new rate is stored in Postgres. The worker reads it at its next run, within 250 ms, and the api instances within 5 seconds.
 
 ## Security basics
 

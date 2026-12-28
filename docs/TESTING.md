@@ -52,6 +52,8 @@ Integration tests use testcontainers-go to start real Postgres and Redis contain
 
 **Browser:** `make test-browser` runs Playwright against the system that `make up` started. Two browsers compete for a seat, the timer runs out, the page is reloaded, and an answer is lost on the way back. Others pay with a declined card and then a good one, reload the page while paying, or run out of time. Others wait in line until the rate goes up, reload or leave the waiting page, or lose the api while they wait. Others get a 429 while they hold seats, wait or reload. One test measures how long a second browser takes to show a held seat, and the limit is half a second.
 
+**Admin:** `make test-browser` also creates an event in the admin page, puts 500 people in line and raises the rate. The line must shrink visibly faster within 5 seconds. Another test loses the answer to creating an event and expects one event.
+
 **Real Stripe:** `make test-stripe` makes the same calls to `fakepay` and to the Stripe sandbox, and expects the same answers. It covers create, decline, 3D Secure, capture, cancel, refund and list. The sandbox half is run by hand with the key from `.env`. It is not in CI, so no key is stored on GitHub. Stripe's own card form is tried by hand after `make up-stripe`.
 
 ## Load test

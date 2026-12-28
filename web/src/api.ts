@@ -8,6 +8,8 @@ export type Event = {
   venue: string;
   starts_at: string;
   sale_starts_at: string;
+  /** How many people the waiting room lets in. */
+  admit_per_minute: number;
   max_seats_per_hold: number;
 };
 
@@ -48,6 +50,26 @@ export type QueueStatus =
       ticket: string;
     };
 
+export type NewEvent = {
+  /** Chosen here, so that sending the same event twice creates one. */
+  id: string;
+  name: string;
+  venue: string;
+  starts_at: string;
+  sale_starts_at: string;
+  admit_per_minute: number;
+  sections: { name: string; price_cents: number; rows: number; seats_per_row: number }[];
+};
+
+export type Stats = {
+  /** Null while Redis is down, like admitted_active. */
+  queue_length: number | null;
+  admitted_active: number | null;
+  admit_per_minute: number;
+  seats: Record<Seat["state"], number>;
+  revenue_cents: number;
+};
+
 export type Checkout = { client_secret: string; amount_cents: number; expires_at: string };
 
 export class ApiError extends Error {
@@ -80,8 +102,9 @@ const LONGEST_WAIT_MS = 15_000;
 
 /**
  * Sends a request, and sends it again if no clear answer comes back or the
- * server says to come back later. That is safe for every call in this file: creating a hold and starting checkout
- * carry an idempotency key, and the others have the same effect once or many times.
+ * server says to come back later. That is safe for every call in this file:
+ * creating a hold and starting checkout carry an idempotency key, a new event has
+ * its id, and the others have the same effect once or many times.
  */
 async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   const start = Date.now();
@@ -165,4 +188,12 @@ export const api = {
   checkout: (holdId: string, idempotencyKey: string) =>
     request<Checkout>("POST", `/holds/${id(holdId)}/checkout`, undefined, { "Idempotency-Key": idempotencyKey }),
   releaseHold: (holdId: string) => request<void>("DELETE", `/holds/${id(holdId)}`),
+
+  checkAdmin: () => request<void>("GET", "/admin/session"),
+  signInAdmin: (username: string, password: string) => request<void>("POST", "/admin/session", { username, password }),
+  signOutAdmin: () => request<void>("DELETE", "/admin/session"),
+  createEvent: (event: NewEvent) => request<Event>("POST", "/admin/events", event),
+  setRate: (eventId: string, admitPerMinute: number) =>
+    request<Event>("PATCH", `/admin/events/${id(eventId)}`, { admit_per_minute: admitPerMinute }),
+  getStats: (eventId: string) => request<Stats>("GET", `/admin/events/${id(eventId)}/stats`),
 };

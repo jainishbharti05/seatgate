@@ -31,6 +31,9 @@ type Events interface {
 	List(ctx context.Context) ([]event.Event, error)
 	Get(ctx context.Context, eventID uuid.UUID) (event.Event, error)
 	SeatMap(ctx context.Context, eventID uuid.UUID) (event.SeatMap, error)
+	Create(ctx context.Context, n event.New) (e event.Event, created bool, err error)
+	SetRate(ctx context.Context, eventID uuid.UUID, perMinute int32) (event.Event, error)
+	Sales(ctx context.Context, eventID uuid.UUID) (event.Sales, error)
 }
 
 type Holds interface {
@@ -54,10 +57,16 @@ type Auth interface {
 	VerifySession(session string) (uuid.UUID, error)
 }
 
+type Admin interface {
+	SignIn(username, password string) (session string, err error)
+	VerifySession(session string) error
+}
+
 type Queue interface {
 	Join(ctx context.Context, eventID, userID uuid.UUID) (waitroom.Status, error)
 	Poll(ctx context.Context, eventID, userID uuid.UUID, ticket string) (waitroom.Status, error)
 	Leave(ctx context.Context, eventID, userID uuid.UUID) error
+	Counts(ctx context.Context, eventID uuid.UUID) (waitroom.Counts, error)
 }
 
 type Admissions interface {
@@ -78,6 +87,8 @@ type Limits struct {
 	IP     ratelimit.Limit // for everything together from one address
 	SignIn ratelimit.Limit // also from one address, because an account costs nothing
 	User   ratelimit.Limit // for everything that one account does
+	// AdminSignIn is per address and strict, because it slows down guessing.
+	AdminSignIn ratelimit.Limit
 }
 
 // Deps is everything the handlers use.
@@ -89,6 +100,7 @@ type Deps struct {
 	Payments Payments
 	Webhooks Webhooks
 	Auth     Auth
+	Admin    Admin
 	Queue    Queue
 	// Admissions decides who may hold seats. It works while Redis is down.
 	Admissions Admissions
@@ -146,6 +158,16 @@ func New(deps Deps) http.Handler {
 			// Counted on its own, because it waits for Stripe. When Stripe is
 			// slow, people can still hold seats.
 			r.With(s.limitInProgress).Post("/holds/{hold_id}/checkout", s.startCheckout)
+		})
+
+		r.With(s.limitAdminSignIn).Post("/admin/session", s.createAdminSession)
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireAdmin)
+			r.Get("/admin/session", s.getAdminSession)
+			r.Delete("/admin/session", s.deleteAdminSession)
+			r.Post("/admin/events", s.createEvent)
+			r.Patch("/admin/events/{event_id}", s.updateEvent)
+			r.Get("/admin/events/{event_id}/stats", s.getStats)
 		})
 	})
 	// Outside the group above, because it has no time limit.

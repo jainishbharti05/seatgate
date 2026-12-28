@@ -387,3 +387,27 @@ func TestLosingTheQueueIsLogged(t *testing.T) {
 	require.Contains(t, logs.String(), "level=WARN")
 	require.Contains(t, logs.String(), h.event.String())
 }
+
+func TestCountsShowTheLineAndWhoIsStillAdmitted(t *testing.T) {
+	h := newHouse(t, open, 0)
+	counts := func() waitroom.Counts {
+		c, err := h.room.Counts(t.Context(), h.event)
+		require.NoError(t, err)
+		return c
+	}
+	require.Zero(t, counts())
+	h.fill(3)
+	require.Equal(t, waitroom.Counts{Waiting: 3}, counts())
+
+	now := time.Now()
+	for user, until := range map[string]time.Time{"still": now.Add(time.Minute), "ended": now.Add(-time.Minute)} {
+		require.NoError(t, h.rdb.ZAdd(t.Context(), h.key("admitted"), redis.Z{Score: float64(until.UnixMilli()), Member: user}).Err())
+	}
+	require.Equal(t, waitroom.Counts{Waiting: 3, Admitted: 1}, counts())
+
+	rdb, err := waitroom.Connect("redis://127.0.0.1:1/0")
+	require.NoError(t, err)
+	defer rdb.Close()
+	_, err = waitroom.NewRoom(rdb, h.pool, waitroom.NewTokens([]byte(testKey)), slog.New(slog.DiscardHandler)).Counts(t.Context(), h.event)
+	require.ErrorIs(t, err, waitroom.ErrUnavailable)
+}

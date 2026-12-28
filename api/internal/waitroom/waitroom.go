@@ -45,6 +45,9 @@ var (
 	visitScript = redis.NewScript(admitLua + visitLua)
 	admitScript = redis.NewScript(admitLua + `
 return admit(now, tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5]))`)
+	// An admission that has ended stays in the set until the next one is added.
+	countScript = redis.NewScript(admitLua + `
+return {redis.call('ZCARD', KEYS[1]), redis.call('ZCOUNT', KEYS[3], '(' .. now, '+inf')}`)
 )
 
 // Connect returns a client that gives up quickly, because people are waiting

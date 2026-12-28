@@ -54,6 +54,8 @@ The script is [admit.lua](../api/internal/waitroom/admit.lua).
 
 The worker calls it every 250 ms with a limit of 500. It reads the rates from Postgres each time, so a new rate works at once and nobody is admitted while Postgres is down. The bucket holds at most one second of admissions, so a pause can't build up a large burst.
 
+The admin page changes the rate and shows how many people are in line and how many were let in during the last 10 minutes. People who closed the page count as in line until they reach the front.
+
 People who closed the tab would waste places. If someone reaches the front and has not polled for 120 seconds, they are dropped and use no capacity. The grace is that long because browsers slow down timers in background tabs.
 
 **How many people can be shopping at once.** At most `admit_per_minute × token lifetime`. At 100 per minute and 10 minutes, that is 1,000 people. This is the number to size the booking pool against.
