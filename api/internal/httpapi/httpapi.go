@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
@@ -42,6 +43,10 @@ type Holds interface {
 	CreateOnce(ctx context.Context, key string, eventID, userID uuid.UUID, seatIDs []int64) (h hold.Hold, replayed bool, err error)
 	Get(ctx context.Context, userID, holdID uuid.UUID) (hold.Hold, error)
 	Release(ctx context.Context, userID, holdID uuid.UUID) error
+}
+
+type Bookings interface {
+	Get(ctx context.Context, userID, bookingID uuid.UUID) (booking.Booking, error)
 }
 
 type Payments interface {
@@ -100,6 +105,7 @@ type Deps struct {
 	Seats    Seats
 	Holds    Holds
 	Payments Payments
+	Bookings Bookings
 	Webhooks Webhooks
 	Auth     Auth
 	Admin    Admin
@@ -151,6 +157,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{event_id}/queue", s.joinQueue)
 			r.Get("/events/{event_id}/queue", s.pollQueue)
 			r.Delete("/events/{event_id}/queue", s.leaveQueue)
+			r.Get("/bookings/{booking_id}", s.getBooking)
 			r.Group(func(r chi.Router) {
 				r.Use(s.limitInProgress)
 				r.Post("/events/{event_id}/holds", s.createHold)
