@@ -168,3 +168,11 @@ test("no more seats than one person may hold", async ({ browser }) => {
   for (let n = 1; n <= 7; n++) await seat(page, n).click();
   await expect(page.getByRole("heading", { name: "6 seats chosen" })).toBeVisible();
 });
+
+test("a small laptop window shows whole rows of seats", async ({ page, isMobile }) => {
+  test.skip(isMobile, "on a phone the map scrolls sideways, so that the seats are large enough for a finger");
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.goto(`/events/${newEvent(60, 600, 6000, 20)}`);
+  await expect(seat(page, 1)).toBeInViewport({ ratio: 1 });
+  await expect(seat(page, 20)).toBeInViewport({ ratio: 1 });
+});
