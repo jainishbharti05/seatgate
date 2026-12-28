@@ -32,9 +32,9 @@ export function Gate({ eventId, explain }: { eventId: string; explain: (error: u
 
   useEffect(() => {
     api.getEvent(eventId).then(
-      (event) => {
-        document.title = `Entrance, ${event.name} | SeatGate`;
-        setEvent(event);
+      (loaded) => {
+        document.title = `Entrance, ${loaded.name} | SeatGate`;
+        setEvent(loaded);
       },
       (error) => setFailure(explain(error)),
     );

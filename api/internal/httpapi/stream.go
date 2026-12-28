@@ -42,7 +42,6 @@ func (s *server) streamSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no") // tells nginx to pass each message on at once
 	for {
 		text, err := nextText(r.Context(), viewer)

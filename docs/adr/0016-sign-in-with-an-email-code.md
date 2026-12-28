@@ -34,5 +34,5 @@ Someone who signs in gets an email with six digits and types them in. Then every
 - If the worker dies between sending an email and deleting it, the email arrives twice. The other order could lose it.
 - If the answer to a correct code gets lost, the code is used up and the visitor needs a new one.
 - Someone who keeps asking for codes for another person's address can stop that person from getting a new one for an hour. A code that was already sent still works.
-- The worker talks to the mail server without a password or encryption. That is right for one on the same machine. Real emails would need both, and a domain that is set up for sending.
+- The worker encrypts the connection if the mail server offers it, and never sends a password without encryption. The local server needs neither. Real emails also need a domain that is set up for sending. This was tested against a small server in the tests, not with a real mail service.
 - Anyone who can open the local mailbox can sign in as anyone. It is reachable only from the same machine.

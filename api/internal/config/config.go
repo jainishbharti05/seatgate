@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/jainishbharti05/seatgate/api/internal/email"
 )
 
 type Config struct {
@@ -36,9 +39,9 @@ type Config struct {
 	StripeSecretKey     string
 	StripeWebhookSecret string
 	StripeAPIBase       string
-	// SMTPAddr is the mail server of the worker. Without one, emails wait and
+	// SMTP is the mail server of the worker. Without an address, emails wait and
 	// nobody gets a code.
-	SMTPAddr string
+	SMTP email.SMTPConfig
 	// PublicURL is where people open the web app, for links in emails. Only the
 	// worker needs it. It has no slash at the end.
 	PublicURL string
@@ -76,7 +79,11 @@ func Load(getenv func(string) string) (Config, error) {
 		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET"),
 		StripeAPIBase:       getenv("STRIPE_API_BASE"),
 
-		SMTPAddr: getenv("SMTP_ADDR"),
+		SMTP: email.SMTPConfig{
+			Addr: getenv("SMTP_ADDR"), Username: getenv("SMTP_USERNAME"), Password: getenv("SMTP_PASSWORD"),
+			// The domain .example can't belong to anyone.
+			From: mail.Address{Name: "SeatGate", Address: "tickets@seatgate.example"},
+		},
 
 		TMDBReadToken: getenv("TMDB_READ_TOKEN"),
 		TMDBAPIBase:   cmp.Or(getenv("TMDB_API_BASE"), "https://api.themoviedb.org"),
@@ -120,9 +127,20 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("SKIP_SIGN_IN_CODE: %w", err))
 		}
 	}
-	if addr := cfg.SMTPAddr; addr != "" {
+	if addr := cfg.SMTP.Addr; addr != "" {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			errs = append(errs, errors.New("SMTP_ADDR must be a host and a port, such as localhost:1025"))
+		}
+	}
+	if (cfg.SMTP.Username == "") != (cfg.SMTP.Password == "") {
+		errs = append(errs, errors.New("SMTP_USERNAME and SMTP_PASSWORD need each other"))
+	}
+	if from := getenv("EMAIL_FROM"); from != "" {
+		address, err := mail.ParseAddress(from)
+		if err != nil {
+			errs = append(errs, errors.New("EMAIL_FROM must be an address such as SeatGate <tickets@example.com>"))
+		} else {
+			cfg.SMTP.From = *address
 		}
 	}
 	if address := getenv("PUBLIC_URL"); address != "" {

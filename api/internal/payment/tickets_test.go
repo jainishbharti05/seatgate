@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"log/slog"
+	"net/mail"
 	"testing"
 	"uuid"
 
@@ -42,7 +43,9 @@ func TestABookingSendsItsTickets(t *testing.T) {
 	testdb.RequireCleanAudits(t, s.pool)
 	require.Equal(t, 1, testdb.QueryOne[int](t, s.pool, `SELECT count(*) FROM emails`))
 
-	outbox := email.NewOutbox(s.pool, email.NewSMTP(testdb.MailServer(t)), slog.New(slog.DiscardHandler))
+	outbox := email.NewOutbox(s.pool, email.NewSMTP(email.SMTPConfig{
+		Addr: testdb.MailServer(t), From: mail.Address{Address: "tickets@seatgate.example"},
+	}), slog.New(slog.DiscardHandler))
 	require.NoError(t, outbox.Work(t.Context()))
 	mails := testdb.MailTo(t, testdb.QueryOne[string](t, s.pool, `SELECT email FROM users WHERE id = $1`, user))
 	require.Len(t, mails, 1)

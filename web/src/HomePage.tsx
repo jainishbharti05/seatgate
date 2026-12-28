@@ -62,7 +62,7 @@ export function HomePage() {
         {titles?.length === 0 && (
           <>
             <h1>Nothing is on yet</h1>
-            <p>Run <code>make seed</code> to add the sample data.</p>
+            <p>New shows will be listed here. Please come back later.</p>
           </>
         )}
         {titles && titles.length > 0 && <Listing titles={titles} city={city} filters={filters} change={change} />}

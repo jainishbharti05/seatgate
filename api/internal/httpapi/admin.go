@@ -143,7 +143,6 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, r, http.StatusOK, stats)
 }
 
@@ -174,6 +173,5 @@ func (s *server) scanTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// Not the code, because it would let someone in.
 	s.Logger.InfoContext(r.Context(), "ticket scanned", "request_id", requestID(r.Context()), "event_id", eventID, "result", answer.Result)
-	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, r, http.StatusOK, answer)
 }

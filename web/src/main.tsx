@@ -2,6 +2,7 @@ import "@fontsource-variable/familjen-grotesk/wght.css";
 import "./styles.css";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { BrokenPage, ErrorBoundary } from "./ErrorBoundary";
 import { EventPage } from "./EventPage";
 import { HomePage } from "./HomePage";
 import { OrderPage } from "./OrderPage";
@@ -25,20 +26,22 @@ if (new URLSearchParams(location.search).has("payment_intent_client_secret")) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {admin ? (
-      <Suspense>
-        <AdminPage eventId={admin[1]} gate={!!admin[2]} />
-      </Suspense>
-    ) : eventId ? (
-      <EventPage eventId={eventId} />
-    ) : titleId ? (
-      <TitlePage titleId={titleId} />
-    ) : orders?.[1] ? (
-      <OrderPage orderId={orders[1]} />
-    ) : orders ? (
-      <OrdersPage />
-    ) : (
-      <HomePage />
-    )}
+    <ErrorBoundary fallback={<BrokenPage />}>
+      {admin ? (
+        <Suspense>
+          <AdminPage eventId={admin[1]} gate={!!admin[2]} />
+        </Suspense>
+      ) : eventId ? (
+        <EventPage eventId={eventId} />
+      ) : titleId ? (
+        <TitlePage titleId={titleId} />
+      ) : orders?.[1] ? (
+        <OrderPage orderId={orders[1]} />
+      ) : orders ? (
+        <OrdersPage />
+      ) : (
+        <HomePage />
+      )}
+    </ErrorBoundary>
   </StrictMode>,
 );

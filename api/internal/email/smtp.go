@@ -3,7 +3,10 @@ package email
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -14,33 +17,44 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 )
 
-// from never gets an answer. The domain .example can't belong to anyone.
-var from = mail.Address{Name: "SeatGate", Address: "tickets@seatgate.example"}
+// SMTPConfig says which mail server to use and whom the emails are from.
+type SMTPConfig struct {
+	Addr string // host and port
+	// Username and Password can both be empty, for a server on this machine.
+	Username, Password string
+	From               mail.Address
+}
 
-// SMTP sends to the mail server at addr without encryption or a password. That
-// is right only for one on the same machine, see docs/adr/0016.
-type SMTP struct{ addr string }
+// SMTP sends emails to a mail server. It encrypts the connection if the server
+// can, and never sends a password without encryption.
+type SMTP struct {
+	cfg SMTPConfig
+	// roots are the certificates to trust. nil means those of the system, and
+	// only tests set others.
+	roots *x509.CertPool
+}
 
-func NewSMTP(addr string) SMTP { return SMTP{addr} }
+func NewSMTP(cfg SMTPConfig) SMTP { return SMTP{cfg: cfg} }
 
 func (s SMTP) Send(ctx context.Context, id uuid.UUID, m Message) (err error) {
-	content, err := encode(id, m, time.Now())
+	content, err := encode(id, s.cfg.From, m, time.Now())
 	if err != nil {
 		return fmt.Errorf("write email: %w", err)
 	}
 	// smtp.SendMail would be shorter, but it can wait forever.
-	conn, err := new(net.Dialer).DialContext(ctx, "tcp", s.addr)
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", s.cfg.Addr)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	// Closing the connection ends whatever waits for the server.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
-	host, _, err := net.SplitHostPort(s.addr)
+	host, _, err := net.SplitHostPort(s.cfg.Addr)
 	if err != nil {
 		return err
 	}
@@ -48,7 +62,10 @@ func (s SMTP) Send(ctx context.Context, id uuid.UUID, m Message) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := client.Mail(from.Address); err != nil {
+	if err := s.secure(client, host); err != nil {
+		return err
+	}
+	if err := client.Mail(s.cfg.From.Address); err != nil {
 		return err
 	}
 	if err := client.Rcpt(m.To); err != nil {
@@ -68,9 +85,30 @@ func (s SMTP) Send(ctx context.Context, id uuid.UUID, m Message) (err error) {
 	return nil
 }
 
+// secure starts encryption and signs in, before anything about the email is sent.
+func (s SMTP) secure(client *smtp.Client, host string) error {
+	encrypted, _ := client.Extension("STARTTLS")
+	if encrypted {
+		if err := client.StartTLS(&tls.Config{ServerName: host, RootCAs: s.roots}); err != nil {
+			return fmt.Errorf("start encryption: %w", err)
+		}
+	}
+	if s.cfg.Username == "" {
+		return nil
+	}
+	if !encrypted {
+		return errors.New("the mail server offers no encryption, so it doesn't get the password")
+	}
+	if err := client.Auth(smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, host)); err != nil {
+		return fmt.Errorf("sign in to the mail server: %w", err)
+	}
+	return nil
+}
+
 // encode writes the email in the format of the internet, once as plain text and
 // once as HTML. The reader's program shows the one it prefers.
-func encode(id uuid.UUID, m Message, now time.Time) ([]byte, error) {
+func encode(id uuid.UUID, from mail.Address, m Message, now time.Time) ([]byte, error) {
+	_, domain, _ := strings.Cut(from.Address, "@")
 	var out bytes.Buffer
 	parts := multipart.NewWriter(&out)
 	for _, header := range [][2]string{
@@ -78,8 +116,8 @@ func encode(id uuid.UUID, m Message, now time.Time) ([]byte, error) {
 		{"To", (&mail.Address{Address: m.To}).String()},
 		{"Subject", mime.QEncoding.Encode("utf-8", m.Subject)},
 		{"Date", now.UTC().Format(time.RFC1123Z)},
-		{"Message-ID", "<" + id.String() + "@seatgate.example>"}, // so an email sent twice can be recognized
-		{"Auto-Submitted", "auto-generated"},                     // no out-of-office replies, please
+		{"Message-ID", "<" + id.String() + "@" + domain + ">"}, // so an email sent twice can be recognized
+		{"Auto-Submitted", "auto-generated"},                   // no out-of-office replies, please
 		{"MIME-Version", "1.0"},
 		{"Content-Type", "multipart/alternative; boundary=" + parts.Boundary()},
 	} {

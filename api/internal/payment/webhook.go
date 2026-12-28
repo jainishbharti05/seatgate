@@ -96,3 +96,13 @@ func (s *Service) processWebhook(ctx context.Context, event store.LeaseWebhookEv
 	}
 	return s.queries.MarkWebhookProcessed(ctx, event.EventID)
 }
+
+// DeleteOldWebhooks forgets events a month after they were processed, and
+// returns how many it deleted.
+func (s *Service) DeleteOldWebhooks(ctx context.Context) (int64, error) {
+	n, err := s.queries.DeleteOldWebhookEvents(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("delete old webhooks: %w", err)
+	}
+	return n, nil
+}

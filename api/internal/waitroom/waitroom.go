@@ -35,7 +35,7 @@ const (
 	redisTimeout = time.Second
 )
 
-// go:embed puts the files into the program when it is built.
+// The embed lines put the files into the program when it is built.
 var (
 	//go:embed admit.lua
 	admitLua string

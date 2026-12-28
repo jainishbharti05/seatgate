@@ -13,14 +13,13 @@ async function scan(page: Page, what: Locator): Promise<string | undefined> {
     const image = new Image();
     image.src = `data:image/png;base64,${base64}`;
     await image.decode();
-    const { width, height } = image;
-    const context = new OffscreenCanvas(width, height).getContext("2d")!;
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
     context.drawImage(image, 0, 0);
     // As text, because a million separate numbers take seconds to hand over.
     const reader = new FileReader();
-    reader.readAsDataURL(new Blob([context.getImageData(0, 0, width, height).data]));
+    reader.readAsDataURL(new Blob([context.getImageData(0, 0, image.width, image.height).data]));
     await new Promise((resolve) => (reader.onload = resolve));
-    return { url: reader.result as string, width, height };
+    return { url: reader.result as string, width: image.width, height: image.height };
   }, picture);
   return jsQR(new Uint8ClampedArray(Buffer.from(url.split(",")[1]!, "base64")), width, height)?.data;
 }

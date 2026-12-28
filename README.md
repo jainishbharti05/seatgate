@@ -150,12 +150,13 @@ The load tests use a database of their own, and `make up` brings yours back. The
 
 ## Limits
 
-- **Emails stay on your machine.** The codes for signing in and the tickets go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service with a password and a domain, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
+- **Emails stay on your machine.** The codes for signing in and the tickets go to a local mail server, and whoever can open its mailbox can sign in as anyone. Real emails need a mail service and a domain, and the settings for it are in `.env.example`, see [ADR 0016](docs/adr/0016-sign-in-with-an-email-code.md).
 - **It doesn't stop a determined bot.** One account has one place in line, but every email address makes an account, so 100 addresses get 100 places and ten seats each. The limits per address only slow that down.
 - **It never ran on AWS.** The [Terraform](deploy/terraform/README.md) is checked without an account and was never applied, because the project should cost nothing. All numbers come from one machine.
 - **The gate needs the network, and the admin's password.** Someone who scans can also create events, because there is only one admin account. Without a connection nobody can be checked, see [ADR 0018](docs/adr/0018-one-scan-per-ticket.md).
 - **Alerts reach nobody.** They show up in Prometheus and Grafana, but there is no Alertmanager to send a message.
 - **Four things were never tried for real:** the gate with a real camera (the tests play a film of a ticket), the import from the real TMDB, and in the Stripe sandbox, a refund after canceling and the card form in dark mode.
+- **It isn't ready for real customers.** [PRODUCTION.md](docs/PRODUCTION.md) lists what is missing.
 - **Not built:** real payments, an editor for seat maps, resale, native apps and more than one region.
 
 ## Work on it
@@ -165,7 +166,9 @@ You also need Go 1.27.5 or newer for the API, and Node 22.12 or newer for the we
 ```bash
 make hooks   # once per clone: refuse commits that contain secrets
 make test    # starts its own Postgres in Docker
-make lint
+make lint       # the API
+make lint-web   # the web app
+make audit      # known security holes in the libraries
 make web     # the web app on localhost:5173, reloads as you edit
 ```
 

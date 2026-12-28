@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/mail"
 	"sync"
 	"testing"
 	"time"
@@ -31,8 +32,14 @@ func waiting(t *testing.T, pool *pgxpool.Pool) int {
 
 func newAddress() string { return uuid.New().String() + "@example.com" }
 
+var sender = mail.Address{Name: "SeatGate", Address: "tickets@seatgate.example"}
+
+func smtpAt(address string) email.SMTP {
+	return email.NewSMTP(email.SMTPConfig{Addr: address, From: sender})
+}
+
 func outbox(pool *pgxpool.Pool, address string) *email.Outbox {
-	return email.NewOutbox(pool, email.NewSMTP(address), slog.New(slog.DiscardHandler))
+	return email.NewOutbox(pool, smtpAt(address), slog.New(slog.DiscardHandler))
 }
 
 func TestAnEmailArrivesOnceAndIsThenForgotten(t *testing.T) {
@@ -104,7 +111,7 @@ func TestAnEmailWaitsUntilTheMailServerIsBack(t *testing.T) {
 	pool, to := testdb.OwnPool(t), newAddress()
 	queue(t, pool, email.Message{To: to, Subject: "Hello", Text: "Hello", HTML: "Hello"})
 	var logs bytes.Buffer
-	down := email.NewOutbox(pool, email.NewSMTP("127.0.0.1:1"), slog.New(slog.NewJSONHandler(&logs, nil)))
+	down := email.NewOutbox(pool, smtpAt("127.0.0.1:1"), slog.New(slog.NewJSONHandler(&logs, nil)))
 	require.NoError(t, down.Work(t.Context()))
 	require.Equal(t, 1, waiting(t, pool))
 	require.NotEmpty(t, testdb.QueryOne[string](t, pool, `SELECT last_error FROM emails`))
@@ -126,7 +133,7 @@ func TestASilentMailServerDoesNotHangTheWorker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err = email.NewSMTP(ln.Addr().String()).Send(ctx, uuid.New(), email.Message{To: "a@example.com"})
+	err = smtpAt(ln.Addr().String()).Send(ctx, uuid.New(), email.Message{To: "a@example.com"})
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 2*time.Second)
 }

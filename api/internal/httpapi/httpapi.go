@@ -158,7 +158,7 @@ func New(deps Deps) http.Handler {
 	s := &server{deps}
 
 	r := chi.NewRouter()
-	r.Use(withRequestID, s.observe, s.recoverPanics)
+	r.Use(withRequestID, noStore, s.observe, s.recoverPanics)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errNotFound)
 	})

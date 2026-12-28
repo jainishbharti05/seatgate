@@ -20,6 +20,12 @@ import (
 	"github.com/jainishbharti05/seatgate/api/db"
 )
 
+// idleInTransaction is how long a transaction may do nothing before Postgres
+// ends it. Without a limit, a process that hangs or loses its network in the
+// middle of one would keep its seats locked for everyone else. Our transactions
+// do nothing but talk to Postgres, so a healthy one never waits this long.
+const idleInTransaction = "10s"
+
 // NewPool prepares a pool with at most maxConns connections. It connects on
 // first use, so it succeeds even while Postgres is down.
 func NewPool(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, error) {
@@ -28,6 +34,7 @@ func NewPool(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	cfg.MaxConns = maxConns
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = idleInTransaction
 	// The text of a query has no values in it, only $1 and so on.
 	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithSpanNameFunc(queryName), otelpgx.WithDisableConnectionDetailsInAttributes())
 	return pgxpool.NewWithConfig(ctx, cfg)
