@@ -1,0 +1,129 @@
+# Run by `make test-alerts`. A series "0+25x40" starts at 0 and grows by 25 at
+# each interval, 40 times. "_" is a missing value.
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+fuzzy_compare: true
+
+tests:
+  - name: The worker stops at 5 minutes while people wait
+    interval: 5s
+    input_series:
+      # 300 a minute is 25 in 5 seconds.
+      - {series: 'seatgate_queue_admitted_total{event_id="a", instance="1"}', values: "0+25x60 1500x60"}
+      - {series: 'seatgate_queue_admitted_total{event_id="a", instance="2"}', values: "0+25x60 1500x60"}
+      - {series: 'seatgate_queue_admission_rate{event_id="a"}', values: "300x120"}
+      - {series: 'seatgate_queue_length{event_id="a"}', values: "1000x120"}
+      - {series: 'seatgate_seats_available{event_id="a"}', values: "80x120"}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: QueueStuck}
+      - {eval_time: 6m, alertname: QueueStuck}
+      - eval_time: 7m15s
+        alertname: QueueStuck
+        exp_alerts:
+          - exp_labels: {event_id: a}
+            exp_annotations:
+              summary: People wait for event a, but fewer than half of the rate get in
+              action: Look for "admit people" in the log of the worker, or start it if it is gone.
+
+  - name: The worker is gone, but everyone who joins still lets one person in
+    interval: 5s
+    input_series:
+      - {series: 'seatgate_queue_admitted_total{event_id="a"}', values: "0+5x60"} # 60 a minute
+      - {series: 'seatgate_queue_admission_rate{event_id="a"}', values: "300x60"}
+      - {series: 'seatgate_queue_length{event_id="a"}', values: "1000x60"}
+      - {series: 'seatgate_seats_available{event_id="a"}', values: "80x60"}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="QueueStuck", alertstate="firing"})
+        eval_time: 5m
+        exp_samples: [{value: 1}]
+
+  - name: Nobody is supposed to get in, or everything is fine
+    interval: 5s
+    input_series:
+      # A healthy queue that grows, because more people come than the rate allows.
+      - {series: 'seatgate_queue_admitted_total{event_id="grows"}', values: "0+25x120"}
+      - {series: 'seatgate_queue_admission_rate{event_id="grows"}', values: "300x120"}
+      - {series: 'seatgate_queue_length{event_id="grows"}', values: "0+30x120"}
+      - {series: 'seatgate_seats_available{event_id="grows"}', values: "80x120"}
+      # The slowest rate there is: one person a minute.
+      - {series: 'seatgate_queue_admitted_total{event_id="slow"}', values: "0x11 1x11 2x11 3x11 4x11 5x11 6x11 7x11 8x11 9x11"}
+      - {series: 'seatgate_queue_admission_rate{event_id="slow"}', values: "1x120"}
+      - {series: 'seatgate_queue_length{event_id="slow"}', values: "50x120"}
+      - {series: 'seatgate_seats_available{event_id="slow"}', values: "80x120"}
+      # The sale opens at 2 minutes with a full lobby.
+      - {series: 'seatgate_queue_admitted_total{event_id="opens"}', values: "0x24 25+25x95"}
+      - {series: 'seatgate_queue_admission_rate{event_id="opens"}', values: "0x23 300x96"}
+      - {series: 'seatgate_queue_length{event_id="opens"}', values: "4000x120"}
+      - {series: 'seatgate_seats_available{event_id="opens"}', values: "80x120"}
+      # A lobby, or an admin who paused the line.
+      - {series: 'seatgate_queue_admitted_total{event_id="lobby"}', values: "0x120"}
+      - {series: 'seatgate_queue_admission_rate{event_id="lobby"}', values: "0x120"}
+      - {series: 'seatgate_queue_length{event_id="lobby"}', values: "900x120"}
+      - {series: 'seatgate_seats_available{event_id="lobby"}', values: "80x120"}
+      # Sold out, and the worker is gone. Nothing is left to wait for.
+      - {series: 'seatgate_queue_admitted_total{event_id="sold-out"}', values: "500x120"}
+      - {series: 'seatgate_queue_admission_rate{event_id="sold-out"}', values: "300x120"}
+      - {series: 'seatgate_queue_length{event_id="sold-out"}', values: "900x120"}
+      - {series: 'seatgate_seats_available{event_id="sold-out"}', values: "0x120"}
+      # Nobody is waiting.
+      - {series: 'seatgate_queue_admitted_total{event_id="empty"}', values: "500x120"}
+      - {series: 'seatgate_queue_admission_rate{event_id="empty"}', values: "300x120"}
+      - {series: 'seatgate_queue_length{event_id="empty"}', values: "0x120"}
+      - {series: 'seatgate_seats_available{event_id="empty"}', values: "80x120"}
+      # Seats taken and too many requests are not errors of ours.
+      - {series: 'seatgate_booking_requests_total{result="ok"}', values: "0+10x120"}
+      - {series: 'seatgate_booking_requests_total{result="refused"}', values: "0+90x120"}
+      - {series: 'seatgate_captures_refused_total', values: "0x120"}
+      - {series: 'seatgate_audit_violations', values: "0x120"}
+      - {series: 'seatgate_hold_expiry_lag_seconds', values: "0.9x120"}
+      - {series: 'seatgate_payment_oldest_unfinished_seconds', values: "8x120"}
+      - {series: 'seatgate_dependency_up{dependency="redis"}', values: "1x120"}
+      - {series: 'up{job="api"}', values: "1x120"}
+    promql_expr_test:
+      # Over the whole time, not only at the end.
+      - {expr: 'max_over_time(ALERTS{alertstate="firing"}[10m])', eval_time: 10m, exp_samples: []}
+
+  - name: The line is far too long
+    interval: 5s
+    input_series:
+      - {series: 'seatgate_queue_length{event_id="a", instance="1"}', values: "3000x60"}
+      - {series: 'seatgate_queue_length{event_id="a", instance="2"}', values: "3000x60"} # the same 3,000
+      - {series: 'seatgate_queue_length{event_id="b"}', values: "5001x60"}
+      - {series: 'up{job="api"}', values: "1x60"}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 3m
+        exp_samples: [{labels: 'ALERTS{alertname="QueueLong", alertstate="firing", event_id="b"}', value: 1}]
+
+  - name: Two in a hundred bookings fail
+    interval: 5s
+    input_series:
+      - {series: 'seatgate_booking_requests_total{result="ok"}', values: "0+98x60"}
+      - {series: 'seatgate_booking_requests_total{result="error", code="unavailable"}', values: "0+2x60"}
+      - {series: 'up{job="api"}', values: "1x60"}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 2m
+        exp_samples: [{labels: 'ALERTS{alertname="BookingErrors", alertstate="firing"}', value: 1}]
+
+  - name: The worker is behind, and Redis and the money are in trouble
+    interval: 5s
+    input_series:
+      - {series: 'seatgate_hold_expiry_lag_seconds', values: "0+5x60"}
+      - {series: 'seatgate_payment_oldest_unfinished_seconds', values: "0+5x60"}
+      - {series: 'seatgate_captures_refused_total', values: "0x20 1x40"}
+      - {series: 'seatgate_audit_violations', values: "1x60"}
+      - {series: 'seatgate_dependency_up{dependency="redis", instance="1"}', values: "0x60"}
+      - {series: 'seatgate_dependency_up{dependency="redis", instance="2"}', values: "0x60"}
+      - {series: 'seatgate_dependency_up{dependency="postgres", instance="1"}', values: "0x60"}
+      - {series: 'seatgate_dependency_up{dependency="postgres", instance="2"}', values: "1x60"} # one can still reach it
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 4m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="HoldsNotSwept", alertstate="firing"}', value: 1}
+          - {labels: 'ALERTS{alertname="PaymentsStuck", alertstate="firing"}', value: 1}
+          - {labels: 'ALERTS{alertname="CaptureRefused", alertstate="firing"}', value: 1}
+          - {labels: 'ALERTS{alertname="AuditViolation", alertstate="firing"}', value: 1}
+          - {labels: 'ALERTS{alertname="DatabaseDown", alertstate="firing", dependency="redis"}', value: 1}
+          - {labels: 'ALERTS{alertname="ApiDown", alertstate="firing"}', value: 1}

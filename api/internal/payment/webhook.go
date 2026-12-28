@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stripe/stripe-go/v87"
 	"github.com/stripe/stripe-go/v87/webhook"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 )
@@ -46,12 +48,17 @@ func (i *Inbox) Receive(ctx context.Context, body []byte, signature string) erro
 	if err != nil {
 		return err
 	}
-	_, err = i.queries.InsertWebhookEvent(ctx, store.InsertWebhookEventParams{
+	added, err := i.queries.InsertWebhookEvent(ctx, store.InsertWebhookEventParams{
 		EventID: event.ID, Type: string(event.Type), Payload: payload,
 	})
 	if err != nil {
 		return fmt.Errorf("store webhook: %w", err)
 	}
+	result := "new"
+	if added == 0 {
+		result = "duplicate"
+	}
+	webhooks.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	return nil
 }
 
@@ -67,7 +74,7 @@ func (s *Service) ProcessWebhooks(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			s.logger.Error("webhook failed", "event_id", event.EventID, "attempts", event.Attempts, "error", err)
+			s.logger.ErrorContext(ctx, "webhook failed", "event_id", event.EventID, "attempts", event.Attempts, "error", err)
 			message := err.Error()
 			if err := s.queries.RecordWebhookFailure(ctx, store.RecordWebhookFailureParams{EventID: event.EventID, LastError: &message}); err != nil {
 				return fmt.Errorf("record webhook failure: %w", err)
@@ -77,12 +84,14 @@ func (s *Service) ProcessWebhooks(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) processWebhook(ctx context.Context, event store.LeaseWebhookEventsRow) error {
+func (s *Service) processWebhook(ctx context.Context, event store.LeaseWebhookEventsRow) (err error) {
+	ctx, span := startSpan(ctx, "process webhook", attribute.String("seatgate.webhook_id", event.EventID))
+	defer func() { endSpan(span, err) }()
 	var pi intent
 	if err := json.Unmarshal(event.Payload, &pi); err != nil {
 		return err
 	}
-	if err := s.apply(ctx, pi); err != nil {
+	if err := s.apply(ctx, pi, "webhook"); err != nil {
 		return err
 	}
 	return s.queries.MarkWebhookProcessed(ctx, event.EventID)

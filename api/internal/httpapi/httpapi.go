@@ -10,6 +10,8 @@ import (
 	"uuid"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
 	"github.com/jainishbharti05/seatgate/api/internal/event"
@@ -121,7 +123,7 @@ func New(deps Deps) http.Handler {
 	s := &server{deps}
 
 	r := chi.NewRouter()
-	r.Use(withRequestID, s.logRequests, s.recoverPanics)
+	r.Use(withRequestID, s.observe, s.recoverPanics)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, errNotFound)
 	})
@@ -178,13 +180,14 @@ func New(deps Deps) http.Handler {
 	return r
 }
 
-// pathID reads an id from the URL. A malformed one can't exist, so it is
+// pathID reads an id from the URL, and notes it in the trace. A malformed one can't exist, so it is
 // reported as not found.
 func pathID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(chi.URLParam(r, name))
 	if err != nil {
 		return uuid.UUID{}, errNotFound
 	}
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("seatgate."+name, id.String()))
 	return id, nil
 }
 

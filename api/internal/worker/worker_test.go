@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 
+	"github.com/jainishbharti05/seatgate/api/internal/testotel"
 	"github.com/jainishbharti05/seatgate/api/internal/worker"
 )
 
@@ -70,4 +72,17 @@ func TestEveryDoesNotReportItsOwnShutdown(t *testing.T) {
 		})
 		require.Empty(t, logs.String())
 	})
+}
+
+func TestFailedRunsAreCounted(t *testing.T) {
+	testotel.Start()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
+		defer cancel()
+		worker.Every(ctx, slog.New(slog.DiscardHandler), "count me", time.Second, func(context.Context) error {
+			return errors.New("no database")
+		})
+	})
+	failures, _ := testotel.Value(t, "seatgate.job.failures", attribute.String("job", "count me"))
+	require.EqualValues(t, 3, failures)
 }

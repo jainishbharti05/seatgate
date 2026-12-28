@@ -38,7 +38,7 @@ func (s *server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		if toAPIError(err).status == http.StatusBadRequest {
 			// Often a wrong secret or API version in the setup, which nobody
 			// would notice, because payments still finish by polling.
-			s.Logger.Warn("webhook refused", "request_id", requestID(r.Context()), "error", err)
+			s.Logger.WarnContext(r.Context(), "webhook refused", "request_id", requestID(r.Context()), "error", err)
 		}
 		s.writeError(w, r, err)
 		return

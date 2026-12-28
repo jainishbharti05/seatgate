@@ -111,18 +111,28 @@ func (r *Room) Leave(ctx context.Context, eventID, userID uuid.UUID) error {
 type Counts struct {
 	Waiting  int // with those who closed the page, until they reach the front
 	Admitted int // whose admission is still valid
+	// AdmittedTotal only grows, unless Redis loses its data.
+	AdmittedTotal int
 }
 
-// Counts is for the admin. An event nobody has queued for has zeros.
+// Counts is for the admin and the metrics. An event nobody has queued for has zeros.
 func (r *Room) Counts(ctx context.Context, eventID uuid.UUID) (Counts, error) {
 	n, err := countScript.Run(ctx, r.rdb, keys(eventID)).Int64Slice()
 	if err != nil {
 		return Counts{}, unavailable(err)
 	}
-	if len(n) != 2 {
+	if len(n) != 3 {
 		return Counts{}, fmt.Errorf("count script returned %d values", len(n))
 	}
-	return Counts{Waiting: int(n[0]), Admitted: int(n[1])}, nil
+	return Counts{Waiting: int(n[0]), Admitted: int(n[1]), AdmittedTotal: int(n[2])}, nil
+}
+
+// Ping returns nil if Redis answers.
+func (r *Room) Ping(ctx context.Context) error {
+	if err := r.rdb.Ping(ctx).Err(); err != nil {
+		return unavailable(err)
+	}
+	return nil
 }
 
 func (r *Room) visit(ctx context.Context, e store.Event, userID uuid.UUID, mode, ticket string) (Status, error) {

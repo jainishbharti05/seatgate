@@ -1,0 +1,79 @@
+# `make test-alerts` tests these rules, and `make check-alert` fires one for real.
+#
+# Every api instance reports the queues and the backlog, and they all report the
+# same numbers. So the rules take the max and never the sum.
+groups:
+  - name: seatgate
+    rules:
+      - alert: QueueLong
+        expr: max by (event_id) (seatgate_queue_length) > 5000
+        for: 2m
+        annotations:
+          summary: "{{ $value }} people are waiting for event {{ $labels.event_id }}"
+          action: Raise the admission rate on the admin page if holds are still fast.
+
+      # Only the length can't tell, because a healthy queue grows while more people
+      # join than the rate lets in. So this compares the people let in with the
+      # rate. When the worker is gone, joining still lets a few in, which is why
+      # the limit is half the rate and not zero. The rate is 0 before the sale and
+      # while the admin pauses it, and then nobody is supposed to get in.
+      - alert: QueueStuck
+        expr: |
+          max by (event_id) (increase(seatgate_queue_admitted_total[1m]))
+            < 0.5 * max by (event_id) (seatgate_queue_admission_rate)
+          and max by (event_id) (seatgate_queue_length) > 0
+          and max by (event_id) (seatgate_seats_available) > 0
+        for: 90s # a sale that has just opened needs 30 seconds to pass the check
+        annotations:
+          summary: "People wait for event {{ $labels.event_id }}, but fewer than half of the rate get in"
+          action: Look for "admit people" in the log of the worker, or start it if it is gone.
+
+      # A 409 for a taken seat or a 429 is not an error. Without any requests the
+      # division gives no number, and then there is no alert either.
+      - alert: BookingErrors
+        expr: |
+          sum(rate(seatgate_booking_requests_total{result="error"}[1m]))
+            / sum(rate(seatgate_booking_requests_total[1m])) > 0.01
+        for: 1m
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the booking requests fail"
+          action: The label code says why. Search the api's log for "request failed".
+
+      - alert: HoldsNotSwept
+        expr: max(seatgate_hold_expiry_lag_seconds) > 5
+        for: 15s
+        annotations:
+          summary: "An expired hold has been waiting for the sweeper for {{ $value | humanizeDuration }}"
+          action: Seats can still be sold. Check that a worker is running.
+
+      - alert: PaymentsStuck
+        expr: max(seatgate_payment_oldest_unfinished_seconds) > 120
+        for: 15s
+        annotations:
+          summary: "A payment has been unfinished for {{ $value | humanizeDuration }}"
+          action: Look for "payment step failed" in the log of the worker. payments.last_error has the reason.
+
+      - alert: CaptureRefused
+        expr: sum(increase(seatgate_captures_refused_total[10m])) > 0
+        annotations:
+          summary: A booking was undone because the money could not be taken
+          action: Search the worker's log for "capture refused for good".
+
+      - alert: AuditViolation
+        expr: max(seatgate_audit_violations) > 0
+        annotations:
+          summary: "The audit found {{ $value }} problems that should be impossible"
+          action: Search the worker's log for "audit:". Money without a booking is refunded automatically.
+
+      # The rules above are blind without these two databases.
+      - alert: DatabaseDown
+        expr: max by (dependency) (seatgate_dependency_up) == 0
+        for: 30s
+        annotations:
+          summary: "No api instance gets an answer from {{ $labels.dependency }}"
+
+      - alert: ApiDown
+        expr: absent(up{job="api"} == 1)
+        for: 30s
+        annotations:
+          summary: No api instance answers Prometheus, so nobody can buy and the other alerts are blind

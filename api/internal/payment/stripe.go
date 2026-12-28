@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stripe/stripe-go/v87"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/jainishbharti05/seatgate/api/internal/store"
 )
@@ -49,6 +51,9 @@ const paymentIDKey = "payment_id"
 // Stripe makes the few calls that this package needs.
 type Stripe struct{ client *stripe.Client }
 
+// noTraceHeaders keeps our trace ids to ourselves.
+var noTraceHeaders = otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator())
+
 // NewStripe connects to Stripe, or to the fakepay server at baseURL if it is
 // not empty.
 func NewStripe(key, baseURL string) *Stripe {
@@ -56,8 +61,9 @@ func NewStripe(key, baseURL string) *Stripe {
 		// Lost answers are retried once with the same idempotency key. After
 		// that, the payment worker tries again later.
 		MaxNetworkRetries: stripe.Int64(1),
-		HTTPClient:        &http.Client{Timeout: 10 * time.Second},
-		EnableTelemetry:   stripe.Bool(false),
+		// The transport adds each call to the trace and measures it.
+		HTTPClient:      &http.Client{Timeout: 10 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport, noTraceHeaders)},
+		EnableTelemetry: stripe.Bool(false),
 		// The library's own log lines could contain client secrets.
 		LeveledLogger: &stripe.LeveledLogger{Level: stripe.LevelNull},
 	}

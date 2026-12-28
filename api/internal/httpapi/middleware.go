@@ -4,12 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"time"
-
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 // Middleware in Go is a function that takes a handler and returns a new one
@@ -31,27 +28,6 @@ func withRequestID(next http.Handler) http.Handler {
 func requestID(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
 	return id
-}
-
-func (s *server) logRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-		defer func() {
-			level := slog.LevelInfo
-			if r.URL.Path == "/healthz" {
-				level = slog.LevelDebug // called every few seconds
-			}
-			s.Logger.Log(r.Context(), level, "request",
-				"request_id", requestID(r.Context()),
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", ww.Status(),
-				"bytes", ww.BytesWritten(),
-				"duration_ms", float64(time.Since(start).Microseconds())/1000)
-		}()
-		next.ServeHTTP(ww, r)
-	})
 }
 
 // recoverPanics keeps one broken request from stopping the process.
