@@ -22,12 +22,25 @@ type shopper struct {
 	HoldID  uuid.UUID `json:"hold_id"`
 	SeatIDs []int64   `json:"seat_ids"`
 	Late    bool      `json:"late"` // an abandoned hold was still open 1 second after its end
+	// The time between being told that the booking is confirmed and asking to
+	// cancel it. Until is zero for those who kept their seats.
+	OwnedFrom  time.Time `json:"owned_from"`
+	OwnedUntil time.Time `json:"owned_until"`
 	// When the admission ends, which is a fixed time after it began.
 	AdmittedUntil time.Time `json:"admitted_until"`
 	Waited        bool      `json:"waited"` // was not let in at once
 }
 
-const confirmed = "confirmed"
+const (
+	confirmed = "confirmed"
+	canceled  = "booking_canceled" // confirmed first, and then canceled
+)
+
+// overlaps reports whether both had the seat at the same moment.
+func (s shopper) overlaps(other shopper) bool {
+	return (s.OwnedUntil.IsZero() || other.OwnedFrom.Before(s.OwnedUntil)) &&
+		(other.OwnedUntil.IsZero() || s.OwnedFrom.Before(other.OwnedUntil))
+}
 
 func readShoppers(r io.Reader) ([]shopper, error) {
 	var shoppers []shopper
@@ -42,12 +55,13 @@ func readShoppers(r io.Reader) ([]shopper, error) {
 	return shoppers, lines.Err()
 }
 
-// booking is a confirmed booking in Postgres.
+// booking is a booking in Postgres that is confirmed, or was until it was canceled.
 type booking struct {
 	HoldID      uuid.UUID
 	SeatIDs     []int64
 	TotalCents  int64
 	ProviderRef string
+	Canceled    bool
 }
 
 // run is everything that is known about a load test after it.
@@ -58,6 +72,8 @@ type run struct {
 	seats          int
 	bookings       []booking
 	captured       map[string]int64 // cents by PaymentIntent, from fakepay
+	refunded       map[string]int64 // the same for what went back
+	canceling      bool             // shoppers also cancel, in the scenario for that
 	audits         []audit
 	unfinished     int           // holds and payments that never ended
 	slowestRelease time.Duration // of an expired hold, by the sweeper
@@ -82,9 +98,10 @@ type result struct {
 
 const (
 	checkReports   = "Every shopper reported back, and seats were sold"
-	checkSoldTwice = "No two shoppers were told that they have the same seat"
+	checkSoldTwice = "No two shoppers were told that they have the same seat at the same time"
 	checkBookings  = "What the shoppers were told equals the bookings in Postgres"
 	checkCaptures  = "The money at fakepay equals the bookings in Postgres"
+	checkRefunds   = "Every canceled booking was refunded once and in full, and no other"
 	checkAudits    = "The audit queries find nothing"
 	checkExpiry    = "Every abandoned hold was over within a second of its end"
 	checkRate      = "Nobody was let in faster than the admission rate allows"
@@ -94,46 +111,57 @@ const (
 )
 
 func check(r run) []result {
-	var reports, soldTwice, bookings, captures, audits, expiry, finished, serverErrors []string
+	var reports, soldTwice, bookings, captures, refunds, audits, expiry, finished, serverErrors []string
 
 	if len(r.shoppers) != r.users {
 		reports = append(reports, fmt.Sprintf("%d of %d shoppers reported", len(r.shoppers), r.users))
 	}
-	told := map[uuid.UUID][]int64{}
-	owner := map[int64]int{}
+	told := map[uuid.UUID]shopper{}
+	owners := map[int64][]shopper{}
 	for _, s := range r.shoppers {
 		if s.Late {
 			expiry = append(expiry, fmt.Sprintf("the hold of shopper %d", s.Shopper))
 		}
-		if s.Outcome != confirmed {
+		if s.Outcome != confirmed && s.Outcome != canceled {
 			continue
 		}
-		told[s.HoldID] = s.SeatIDs
+		told[s.HoldID] = s
 		for _, seat := range s.SeatIDs {
-			if other, taken := owner[seat]; taken {
-				soldTwice = append(soldTwice, fmt.Sprintf("seat %d: shoppers %d and %d", seat, other, s.Shopper))
+			for _, other := range owners[seat] {
+				if s.overlaps(other) {
+					soldTwice = append(soldTwice, fmt.Sprintf("seat %d: shoppers %d and %d", seat, other.Shopper, s.Shopper))
+				}
 			}
-			owner[seat] = s.Shopper
+			owners[seat] = append(owners[seat], s)
 		}
 	}
-	if len(owner) == 0 {
+	if len(owners) == 0 {
 		reports = append(reports, "nothing was sold")
 	}
 
 	booked := map[string]bool{}
 	for _, b := range r.bookings {
-		seats, ok := told[b.HoldID]
+		s, ok := told[b.HoldID]
 		switch {
 		case !ok:
 			bookings = append(bookings, fmt.Sprintf("hold %s is booked, but no shopper was told", b.HoldID))
-		case !sameSeats(seats, b.SeatIDs):
-			bookings = append(bookings, fmt.Sprintf("hold %s has seats %v, but the shopper was told %v", b.HoldID, b.SeatIDs, seats))
+		case b.Canceled != (s.Outcome == canceled):
+			bookings = append(bookings, fmt.Sprintf("hold %s: canceled is %t, but the shopper was told %q", b.HoldID, b.Canceled, s.Outcome))
+		case !sameSeats(s.SeatIDs, b.SeatIDs):
+			bookings = append(bookings, fmt.Sprintf("hold %s has seats %v, but the shopper was told %v", b.HoldID, b.SeatIDs, s.SeatIDs))
 		}
 		delete(told, b.HoldID)
 
 		booked[b.ProviderRef] = true
 		if cents := r.captured[b.ProviderRef]; cents != b.TotalCents {
 			captures = append(captures, fmt.Sprintf("hold %s costs %d cents, and %d were taken", b.HoldID, b.TotalCents, cents))
+		}
+		due := int64(0)
+		if b.Canceled {
+			due = b.TotalCents
+		}
+		if cents := r.refunded[b.ProviderRef]; cents != due {
+			refunds = append(refunds, fmt.Sprintf("hold %s should get %d cents back, and got %d", b.HoldID, due, cents))
 		}
 	}
 	for holdID := range told {
@@ -151,6 +179,9 @@ func check(r run) []result {
 	}
 	if r.hasLobby && !slices.ContainsFunc(r.shoppers, func(s shopper) bool { return s.Waited }) {
 		reports = append(reports, "nobody had to wait, so the waiting room was not tested")
+	}
+	if r.canceling && r.soldAgain() == 0 {
+		reports = append(reports, "no canceled seat was sold again, so canceling was not tested")
 	}
 	if r.live.Wrong > 0 || r.live.Compared == 0 {
 		live = append(live, fmt.Sprintf("%d of %d are wrong", r.live.Wrong, r.live.Compared))
@@ -170,6 +201,7 @@ func check(r run) []result {
 		{checkSoldTwice, soldTwice},
 		{checkBookings, bookings},
 		{checkCaptures, captures},
+		{checkRefunds, refunds},
 		{checkAudits, audits},
 		{checkExpiry, expiry},
 		{checkRate, rate},
@@ -181,6 +213,22 @@ func check(r run) []result {
 		return append(results, checkFailures(r)...)
 	}
 	return append(results, result{checkErrors, serverErrors})
+}
+
+// soldAgain counts the seats that were sold after a booking with them was canceled.
+func (r run) soldAgain() (seats int) {
+	times := map[int64]int{}
+	for _, b := range r.bookings {
+		for _, seat := range b.SeatIDs {
+			times[seat]++
+		}
+	}
+	for _, n := range times {
+		if n > 1 {
+			seats++
+		}
+	}
+	return seats
 }
 
 // fasterThan looks at every span of time in which people were let in. The rate

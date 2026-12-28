@@ -1,4 +1,5 @@
-// Package booking reads what someone has bought and writes the email about it.
+// Package booking reads and cancels what someone has bought, and writes the
+// email about it.
 // Package payment makes the bookings.
 package booking
 
@@ -9,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jainishbharti05/seatgate/api/internal/event"
@@ -16,18 +18,31 @@ import (
 	"github.com/jainishbharti05/seatgate/api/internal/ticket"
 )
 
-// ErrNotFound also covers a booking that belongs to someone else.
-var ErrNotFound = errors.New("booking not found")
+// Refusals that a caller can expect. Check for them with errors.Is.
+var (
+	ErrNotFound   = errors.New("booking not found") // or it belongs to someone else
+	ErrNotPaid    = errors.New("the booking is not paid, so there is nothing to cancel")
+	ErrTooLate    = errors.New("it is too close to the start to cancel")
+	ErrTicketUsed = errors.New("someone already got in with this booking")
+)
+
+const (
+	statusConfirmed = "confirmed"
+	statusCanceled  = "canceled"
+)
 
 // Booking is the Booking schema in docs/openapi.yaml.
 type Booking struct {
 	ID         uuid.UUID   `json:"id"`
-	Status     string      `json:"status"` // pending_capture, confirmed or capture_failed
+	Status     string      `json:"status"` // pending_capture, confirmed, capture_failed or canceled
 	Event      event.Event `json:"event"`
 	Seats      []Seat      `json:"seats"`
 	TotalCents int64       `json:"total_cents"`
 	Currency   string      `json:"currency"`
 	CreatedAt  time.Time   `json:"created_at"`
+	// Only a canceled booking has the next two.
+	CanceledAt *time.Time `json:"canceled_at,omitempty"`
+	Refund     string     `json:"refund,omitempty"` // pending or done, and empty if nothing was paid
 }
 
 type Seat struct {
@@ -46,12 +61,13 @@ type Ticket struct {
 }
 
 type Service struct {
+	pool    *pgxpool.Pool
 	queries *store.Queries
 	codes   ticket.Codes
 }
 
 func NewService(pool *pgxpool.Pool, codes ticket.Codes) *Service {
-	return &Service{queries: store.New(pool), codes: codes}
+	return &Service{pool: pool, queries: store.New(pool), codes: codes}
 }
 
 // List returns all bookings of a user without their tickets, newest first.
@@ -66,6 +82,64 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]Booking, error)
 // Get returns one of the user's own bookings with its tickets, or ErrNotFound.
 func (s *Service) Get(ctx context.Context, userID, bookingID uuid.UUID) (Booking, error) {
 	return get(ctx, s.queries, s.codes, userID, bookingID)
+}
+
+// Cancel gives all seats of a booking back and has the money refunded. The
+// worker sends the refund, so this doesn't wait for Stripe. Canceling again
+// changes nothing and returns the same answer.
+func (s *Service) Cancel(ctx context.Context, userID, bookingID uuid.UUID) (Booking, error) {
+	var b Booking
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := cancel(ctx, q, userID, bookingID); err != nil {
+			return err
+		}
+		var err error
+		b, err = get(ctx, q, s.codes, userID, bookingID)
+		return err
+	})
+	if err != nil {
+		return Booking{}, fmt.Errorf("cancel booking: %w", err)
+	}
+	return b, nil
+}
+
+func cancel(ctx context.Context, q *store.Queries, userID, bookingID uuid.UUID) error {
+	// A second click waits here until the first one is done.
+	_, err := q.LockHoldOfBooking(ctx, store.LockHoldOfBookingParams{BookingID: bookingID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	b, err := q.BookingToCancel(ctx, store.BookingToCancelParams{BookingID: bookingID, NoticeSeconds: event.CancelNotice.Seconds()})
+	if err != nil {
+		return err
+	}
+	switch {
+	case b.Status == statusCanceled:
+		return nil
+	case b.Status != statusConfirmed:
+		return ErrNotPaid
+	case !b.InTime:
+		return ErrTooLate
+	}
+	unused, err := q.DeleteUnusedTickets(ctx, bookingID)
+	if err != nil {
+		return err
+	}
+	if unused != b.Seats {
+		return ErrTicketUsed // and the rollback brings the other tickets back
+	}
+	released, err := q.CancelBooking(ctx, bookingID)
+	if err != nil {
+		return err
+	}
+	if released != 1 {
+		return fmt.Errorf("booking %s has no booked hold", bookingID)
+	}
+	return nil
 }
 
 func get(ctx context.Context, q *store.Queries, codes ticket.Codes, userID, bookingID uuid.UUID) (Booking, error) {
@@ -107,10 +181,23 @@ func group(rows []store.UserBookingsRow) []Booking {
 				TotalCents: r.TotalCents,
 				Currency:   r.Event.Currency,
 				CreatedAt:  r.CreatedAt.UTC(),
+				CanceledAt: r.CanceledAt,
+				Refund:     refund(r),
 			})
 		}
 		b := &bookings[len(bookings)-1]
 		b.Seats = append(b.Seats, Seat{ID: r.SeatID, Section: r.SectionName, Row: r.RowLabel, Number: r.SeatNumber})
 	}
 	return bookings
+}
+
+func refund(r store.UserBookingsRow) string {
+	switch {
+	case r.Status != statusCanceled || r.PaymentStatus == nil:
+		return ""
+	case *r.PaymentStatus == "refunded":
+		return "done"
+	default:
+		return "pending"
+	}
 }

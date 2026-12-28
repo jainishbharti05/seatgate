@@ -86,10 +86,10 @@ func (s *Service) apply(ctx context.Context, pi intent, source string) error {
 	return nil
 }
 
-// isSeatSold reports whether the primary key of booking_seats refused a seat.
+// isSeatSold reports whether the unique index on booking_seats refused a seat.
 func isSeatSold(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "booking_seats_pkey"
+	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "booking_seats_one_live_per_seat"
 }
 
 func book(ctx context.Context, q *store.Queries, h store.LockHoldForPaymentRow) error {

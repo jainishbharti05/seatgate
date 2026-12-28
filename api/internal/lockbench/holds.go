@@ -145,7 +145,7 @@ func (s *Holds) CreateOnce(ctx context.Context, key string, eventID, userID uuid
 // the locks last.
 func record(ctx context.Context, tx pgx.Tx, holdID, eventID, userID uuid.UUID, seatIDs []int64, cents int64, r *rules) (expiresAt time.Time, err error) {
 	var sold bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM booking_seats WHERE seat_id = ANY($1::bigint[]))`, seatIDs).Scan(&sold)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM booking_seats WHERE live AND seat_id = ANY($1::bigint[]))`, seatIDs).Scan(&sold)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -241,7 +241,7 @@ func (s *Holds) SeatStates(ctx context.Context, eventID uuid.UUID) ([]store.Seat
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT seat_id FROM booking_seats WHERE seat_id = ANY($1::bigint[])`, seatIDs)
+	rows, err := s.pool.Query(ctx, `SELECT seat_id FROM booking_seats WHERE live AND seat_id = ANY($1::bigint[])`, seatIDs)
 	if err != nil {
 		return nil, err
 	}

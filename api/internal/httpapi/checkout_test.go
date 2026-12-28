@@ -42,7 +42,7 @@ func TestPurchase(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	payments := payment.NewService(pool, payment.NewStripe("sk_test_fake", stripeServer.URL), logger)
 	api = httpapi.New(httpapi.Deps{
-		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Bookings: booking.NewService(pool, codes), Webhooks: payment.NewInbox(pool, secret),
+		Logger: logger, Holds: hold.NewService(pool), Payments: payments, Bookings: booking.NewService(pool, codes), Cancellations: booking.NewService(pool, codes), Webhooks: payment.NewInbox(pool, secret),
 		Auth: auth.NewService(pool, []byte("a key that only this test file uses")), SkipSignInCode: true, Admissions: tokens,
 	})
 	newShopper := func() *client {
@@ -125,6 +125,38 @@ func TestPurchase(t *testing.T) {
 	requireError(t, shopper.do("POST", path+"/checkout", "", "Idempotency-Key: checkout-key"), http.StatusConflict, "already_booked")
 	requireError(t, shopper.do("DELETE", path, ""), http.StatusConflict, "already_booked")
 	require.NotContains(t, logs.String(), c.ClientSecret)
+
+	cancel := bookingPath + "/cancel"
+	requireError(t, stranger.do("POST", cancel, ""), http.StatusUnauthorized, "unauthenticated")
+	requireError(t, other.do("POST", cancel, ""), http.StatusNotFound, "not_found")
+	requireError(t, shopper.do("POST", "/api/bookings/not-a-uuid/cancel", ""), http.StatusNotFound, "not_found")
+	res = shopper.do("POST", cancel, "")
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+	canceled := decode[booking.Booking](t, res)
+	require.Equal(t, "canceled", canceled.Status)
+	require.Equal(t, "pending", canceled.Refund)
+	require.NoError(t, payments.Work(t.Context()))
+	require.Equal(t, "done", decode[booking.Booking](t, shopper.do("GET", bookingPath, "")).Refund)
+	require.Equal(t, "done", decode[list](t, shopper.do("GET", "/api/bookings", "")).Bookings[0].Refund)
+	require.EqualValues(t, 10000, fake.Intent(id).AmountRefunded)
+}
+
+func TestCancelRefusalsHaveTheirOwnAnswers(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	c := signedIn(t, pool)
+	user := testdb.QueryOne[uuid.UUID](t, pool, `SELECT id FROM users`)
+	for change, code := range map[string]string{
+		`UPDATE events SET starts_at = now() + interval '23 hours'`:                 "too_late_to_cancel",
+		`UPDATE tickets SET used_at = now(), scan_id = gen_random_uuid()`:           "ticket_used",
+		`UPDATE bookings SET status = 'pending_capture' WHERE status = 'confirmed'`: "not_paid",
+	} {
+		eventID, seats := newEvent(t, pool)
+		testdb.SellSeats(t, pool, eventID, user, seats)
+		testdb.Exec(t, pool, change)
+		id := testdb.QueryOne[uuid.UUID](t, pool, `SELECT id FROM bookings WHERE event_id = $1`, eventID)
+		requireError(t, c.do("POST", "/api/bookings/"+id.String()+"/cancel", ""), http.StatusConflict, code)
+	}
 }
 
 func TestCheckoutOfAnEndedHoldIsGone(t *testing.T) {

@@ -157,3 +157,35 @@ func TestOldBookingsGetTickets(t *testing.T) {
 		SELECT string_agg(s.seat_number::text, ' ' ORDER BY s.seat_number) FROM tickets t JOIN seats s ON s.id = t.seat_id`).Scan(&numbers))
 	require.Equal(t, "1 2", numbers)
 }
+
+// Bookings from before keep their seats. Undoing the change keeps the seats of
+// valid bookings, and a seat that was sold twice belongs to the second buyer.
+func TestCanceledBookingsSurviveUndoingTheMigration(t *testing.T) {
+	pool := testdb.OwnPool(t)
+	eventID, seats := testdb.NewEvent(t, pool, 300, 600, 2)
+	testdb.SellSeat(t, pool, eventID, seats[0])
+	testdb.Exec(t, pool, `UPDATE bookings SET status = 'canceled', canceled_at = now()`)
+	testdb.Exec(t, pool, `UPDATE booking_seats SET live = false`)
+	testdb.Exec(t, pool, `UPDATE seat_claims SET live = false`)
+	testdb.SellSeat(t, pool, eventID, seats[0])
+	testdb.SellSeat(t, pool, eventID, seats[1])
+
+	conn, err := sql.Open("pgx", pool.Config().ConnString())
+	require.NoError(t, err)
+	defer conn.Close()
+	files, err := fs.Sub(db.Migrations, "migrations")
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, conn, files)
+	require.NoError(t, err)
+	statuses := func() (s string) {
+		require.NoError(t, conn.QueryRowContext(t.Context(), `
+			SELECT string_agg(b.status, ' ' ORDER BY bs.seat_id) FROM booking_seats bs JOIN bookings b ON b.id = bs.booking_id`).Scan(&s))
+		return s
+	}
+	_, err = provider.DownTo(t.Context(), 9)
+	require.NoError(t, err)
+	require.Equal(t, "confirmed confirmed", statuses())
+	_, err = provider.Up(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "confirmed confirmed", statuses())
+}

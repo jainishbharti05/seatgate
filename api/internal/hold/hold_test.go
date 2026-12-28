@@ -116,7 +116,7 @@ func TestABookedHoldStaysBooked(t *testing.T) {
 	user := newUser(t, pool)
 	h, err := holds.Create(t.Context(), eventID, user, seats)
 	require.NoError(t, err)
-	result, err := newTill(t, pool, 0).buy(t.Context(), user, h.ID, 0)
+	result, _, err := newTill(t, pool, 0).buy(t.Context(), user, h.ID, 0)
 	require.NoError(t, err)
 	require.Equal(t, confirmed, result)
 	expire(t, pool, h.ID)

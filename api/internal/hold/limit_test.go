@@ -201,7 +201,7 @@ func TestOneUserBuysInManyTabsAndStopsAtTheLimit(t *testing.T) {
 				case err != nil:
 					return err
 				}
-				result, err := till.buy(t.Context(), user, h.ID, 0)
+				result, _, err := till.buy(t.Context(), user, h.ID, 0)
 				if err != nil {
 					return err
 				}

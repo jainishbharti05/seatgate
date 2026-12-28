@@ -39,9 +39,9 @@ func (r *run) load(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, e
 	rows, err := pool.Query(ctx, `
 		SELECT b.hold_id,
 		       ARRAY(SELECT bs.seat_id FROM booking_seats bs WHERE bs.booking_id = b.id) AS seat_ids,
-		       b.total_cents, coalesce(p.provider_ref, '') AS provider_ref
+		       b.total_cents, coalesce(p.provider_ref, '') AS provider_ref, b.status = 'canceled' AS canceled
 		FROM bookings b LEFT JOIN payments p ON p.hold_id = b.hold_id
-		WHERE b.event_id = $1 AND b.status = 'confirmed'`, eventID)
+		WHERE b.event_id = $1 AND b.status IN ('confirmed', 'canceled')`, eventID)
 	if err != nil {
 		return fmt.Errorf("read bookings: %w", err)
 	}
@@ -92,7 +92,7 @@ func runAudits(ctx context.Context, q *store.Queries) ([]audit, error) {
 	}, errors.Join(err1, err2, err3, err4, err5)
 }
 
-// loadCaptures asks fakepay which payments took money. It leaves out those of
+// loadCaptures asks fakepay which payments took money or gave it back. It leaves out those of
 // other events, which are from earlier load tests.
 func (r *run) loadCaptures(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, eventID uuid.UUID) error {
 	client := stripe.NewClient(cfg.StripeSecretKey, stripe.WithBackends(stripe.NewBackendsWithConfig(&stripe.BackendConfig{
@@ -101,13 +101,17 @@ func (r *run) loadCaptures(ctx context.Context, pool *pgxpool.Pool, cfg config.C
 	})))
 	params := &stripe.PaymentIntentListParams{}
 	params.Limit = stripe.Int64(100)
-	r.captured = map[string]int64{}
+	params.AddExpand("data.latest_charge")
+	r.captured, r.refunded = map[string]int64{}, map[string]int64{}
 	for pi, err := range client.V1PaymentIntents.List(ctx, params).All(ctx) {
 		if err != nil {
 			return err
 		}
 		if pi.AmountReceived > 0 {
 			r.captured[pi.ID] = pi.AmountReceived
+		}
+		if pi.LatestCharge != nil && pi.LatestCharge.AmountRefunded > 0 {
+			r.refunded[pi.ID] = pi.LatestCharge.AmountRefunded
 		}
 	}
 	rows, err := pool.Query(ctx, `

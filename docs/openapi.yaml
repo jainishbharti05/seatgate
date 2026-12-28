@@ -463,6 +463,30 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
         "429": {$ref: "#/components/responses/TooMany"}
+  /api/bookings/{booking_id}/cancel:
+    parameters:
+      - {name: booking_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [booking]
+      operationId: cancelBooking
+      summary: Cancel a booking and get the money back
+      description: |
+        Always the whole booking. The seats are free again and the tickets stop
+        working at once. The refund follows, see `refund`. Repeating this is safe
+        and gives the same answer, so it needs no idempotency key.
+      responses:
+        "200":
+          description: The canceled booking
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "`too_late_to_cancel` after the event's `cancel_until`, `ticket_used` if anyone got in with it, or `not_paid`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429": {$ref: "#/components/responses/TooMany"}
+        "503": {$ref: "#/components/responses/Unavailable"}
   /api/admin/session:
     post:
       tags: [admin]
@@ -773,7 +797,7 @@ components:
     Event:
       type: object
       description: One showtime of a title at a venue, with its own seats and waiting room
-      required: [id, title_id, name, category, artwork, poster_url, tmdb_id, venue, city, time_zone, starts_at, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold, max_seats_per_user]
+      required: [id, title_id, name, category, artwork, poster_url, tmdb_id, venue, city, time_zone, starts_at, cancel_until, lobby_opens_at, sale_starts_at, currency, admit_per_minute, max_seats_per_hold, max_seats_per_user]
       properties:
         id: {type: string, format: uuid}
         title_id: {type: string, format: uuid}
@@ -786,6 +810,7 @@ components:
         city: {type: string}
         time_zone: {$ref: "#/components/schemas/TimeZone"}
         starts_at: {type: string, format: date-time}
+        cancel_until: {type: string, format: date-time, description: "The last moment to cancel a booking, 24 hours before the start"}
         lobby_opens_at: {type: string, format: date-time}
         sale_starts_at: {type: string, format: date-time}
         currency: {type: string, const: usd}
@@ -866,7 +891,7 @@ components:
           properties:
             id: {type: string, format: uuid}
             status: {$ref: "#/components/schemas/BookingStatus"}
-    BookingStatus: {type: string, enum: [pending_capture, confirmed, capture_failed]}
+    BookingStatus: {type: string, enum: [pending_capture, confirmed, capture_failed, canceled]}
     Checkout:
       type: object
       required: [payment_id, client_secret, amount_cents, currency, expires_at]
@@ -909,6 +934,11 @@ components:
         total_cents: {type: integer, format: int64}
         currency: {type: string, const: usd}
         created_at: {type: string, format: date-time}
+        canceled_at: {type: string, format: date-time, description: Only when canceled}
+        refund:
+          type: string
+          enum: [pending, done]
+          description: Only when canceled. Missing if nothing was paid, as with the sample orders.
     ScanAnswer:
       type: object
       required: [result]

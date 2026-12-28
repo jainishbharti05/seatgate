@@ -28,8 +28,101 @@ func (q *Queries) BookingBuyer(ctx context.Context, bookingID uuid.UUID) (Bookin
 	return i, err
 }
 
+const bookingToCancel = `-- name: BookingToCancel :one
+SELECT b.status,
+       (SELECT count(*) FROM booking_seats bs WHERE bs.booking_id = b.id) AS seats,
+       (now() + make_interval(secs => $1) <= e.starts_at)::boolean AS in_time
+FROM bookings b JOIN events e ON e.id = b.event_id
+WHERE b.id = $2
+`
+
+type BookingToCancelParams struct {
+	NoticeSeconds float64
+	BookingID     uuid.UUID
+}
+
+type BookingToCancelRow struct {
+	Status string
+	Seats  int64
+	InTime bool
+}
+
+// A statement of its own, because the one above may have waited. It would still
+// show the booking as it was before the wait.
+func (q *Queries) BookingToCancel(ctx context.Context, arg BookingToCancelParams) (BookingToCancelRow, error) {
+	row := q.db.QueryRow(ctx, bookingToCancel, arg.NoticeSeconds, arg.BookingID)
+	var i BookingToCancelRow
+	err := row.Scan(&i.Status, &i.Seats, &i.InTime)
+	return i, err
+}
+
+const cancelBooking = `-- name: CancelBooking :one
+WITH canceled AS (
+    UPDATE bookings b SET status = 'canceled', canceled_at = now()
+    WHERE b.id = $1 AND b.status = 'confirmed'
+    RETURNING b.id, b.hold_id
+), unsold AS (
+    UPDATE booking_seats bs SET live = false
+    FROM canceled c WHERE bs.booking_id = c.id
+), freed AS (
+    UPDATE seat_claims sc SET live = false
+    FROM canceled c WHERE sc.hold_id = c.hold_id
+), released AS (
+    UPDATE holds h SET status = 'released', closed_at = now()
+    FROM canceled c WHERE h.id = c.hold_id AND h.status = 'booked'
+    RETURNING h.id
+), refund AS (
+    UPDATE payments p SET status = 'refund_pending', next_attempt_at = now(), updated_at = now()
+    FROM canceled c WHERE p.hold_id = c.hold_id AND p.status = 'captured'
+)
+SELECT count(*) FROM released
+`
+
+// Sample bookings have no payment, and then there is nothing to refund.
+func (q *Queries) CancelBooking(ctx context.Context, bookingID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, cancelBooking, bookingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteUnusedTickets = `-- name: DeleteUnusedTickets :execrows
+DELETE FROM tickets WHERE booking_id = $1 AND used_at IS NULL
+`
+
+// If a gate is scanning a ticket right now, this waits and then doesn't count it.
+// If this comes first, the gate finds no ticket.
+func (q *Queries) DeleteUnusedTickets(ctx context.Context, bookingID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedTickets, bookingID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockHoldOfBooking = `-- name: LockHoldOfBooking :one
+
+SELECT h.id FROM bookings b JOIN holds h ON h.id = b.hold_id
+WHERE b.id = $1 AND b.user_id = $2
+FOR UPDATE OF h
+`
+
+type LockHoldOfBookingParams struct {
+	BookingID uuid.UUID
+	UserID    uuid.UUID
+}
+
+// The next four run in this order in one transaction. docs/DATA_MODEL.md
+// explains them.
+func (q *Queries) LockHoldOfBooking(ctx context.Context, arg LockHoldOfBookingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockHoldOfBooking, arg.BookingID, arg.UserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const userBookings = `-- name: UserBookings :many
-SELECT b.id, b.status, b.total_cents, b.created_at,
+SELECT b.id, b.status, b.total_cents, b.created_at, b.canceled_at, p.status AS payment_status,
        e.id, e.starts_at, e.lobby_opens_at, e.sale_starts_at, e.currency, e.admit_per_minute, e.hold_seconds, e.payment_seconds, e.max_seats_per_hold, e.created_at, e.title_id, e.venue_id, e.max_seats_per_user, t.name, t.category, t.artwork, t.tmdb_id, t.poster_key, v.name AS venue, v.city, v.time_zone,
        s.id AS seat_id, sec.name AS section_name, s.row_label, s.seat_number, k.id AS ticket_id
 FROM bookings b
@@ -39,6 +132,7 @@ JOIN venues v ON v.id = e.venue_id
 JOIN seat_claims c ON c.hold_id = b.hold_id
 JOIN seats s ON s.id = c.seat_id
 JOIN sections sec ON sec.id = s.section_id
+LEFT JOIN payments p ON p.hold_id = b.hold_id
 LEFT JOIN tickets k ON k.booking_id = b.id AND k.seat_id = s.id
 WHERE b.user_id = $1 AND ($2::uuid IS NULL OR b.id = $2)
 ORDER BY b.created_at DESC, b.id, sec.position, sec.id, length(s.row_label), s.row_label, s.seat_number
@@ -50,30 +144,32 @@ type UserBookingsParams struct {
 }
 
 type UserBookingsRow struct {
-	ID          uuid.UUID
-	Status      string
-	TotalCents  int64
-	CreatedAt   time.Time
-	Event       Event
-	Name        string
-	Category    string
-	Artwork     string
-	TmdbID      *int32
-	PosterKey   string
-	Venue       string
-	City        string
-	TimeZone    string
-	SeatID      int64
-	SectionName string
-	RowLabel    string
-	SeatNumber  int32
-	TicketID    *int64
+	ID            uuid.UUID
+	Status        string
+	TotalCents    int64
+	CreatedAt     time.Time
+	CanceledAt    *time.Time
+	PaymentStatus *string
+	Event         Event
+	Name          string
+	Category      string
+	Artwork       string
+	TmdbID        *int32
+	PosterKey     string
+	Venue         string
+	City          string
+	TimeZone      string
+	SeatID        int64
+	SectionName   string
+	RowLabel      string
+	SeatNumber    int32
+	TicketID      *int64
 }
 
 // What someone has bought, or only one booking if there is an id. The newest
 // comes first. There is one row per seat. The seats come from the hold, because a
 // booking that could not be paid gives its seats back and still has to say which
-// they were. It also has no tickets, and neither has one that is not paid yet.
+// they were. Only a confirmed booking has tickets.
 func (q *Queries) UserBookings(ctx context.Context, arg UserBookingsParams) ([]UserBookingsRow, error) {
 	rows, err := q.db.Query(ctx, userBookings, arg.UserID, arg.BookingID)
 	if err != nil {
@@ -88,6 +184,8 @@ func (q *Queries) UserBookings(ctx context.Context, arg UserBookingsParams) ([]U
 			&i.Status,
 			&i.TotalCents,
 			&i.CreatedAt,
+			&i.CanceledAt,
+			&i.PaymentStatus,
 			&i.Event.ID,
 			&i.Event.StartsAt,
 			&i.Event.LobbyOpensAt,

@@ -1,6 +1,7 @@
 // What one shopper does. Each k6 user is one of them, behaves like the web app,
 // and at the end writes one line about what it was told. api/cmd/loadtest
-// compares those lines with Postgres and fakepay. spike.js and sale.js use this.
+// compares those lines with Postgres and fakepay. spike.js, sale.js and cancel.js
+// use this.
 import http from "k6/http";
 import { sleep } from "k6";
 import { Counter, Rate, Trend } from "k6/metrics";
@@ -21,6 +22,10 @@ const CONFIRM_WITHIN = 120; // more than a payment can take
 // find their phone and approve the card there. A third of them are too late.
 const SLOW_PAYMENTS = __ENV.SLOW_PAYMENTS === "1";
 
+// Set by run.sh for cancel.js: many buyers change their mind. When everything is
+// sold out, the others wait for their seats instead of leaving.
+const CANCEL = __ENV.SCENARIO === "cancel";
+
 export const options = {
   scenarios: {
     shoppers: { executor: "per-vu-iterations", vus: SHOPPERS, iterations: 1, maxDuration: "15m" },
@@ -37,6 +42,7 @@ const holdTime = new Trend("hold_ms", true);
 const checkoutTime = new Trend("checkout_ms", true);
 const waitedTime = new Trend("waited_ms", true);
 const confirmTime = new Trend("confirm_ms", true);
+const cancelTime = new Trend("cancel_ms", true);
 const serverErrors = new Rate("server_errors");
 const seatsUnavailable = new Counter("seats_unavailable");
 
@@ -121,7 +127,7 @@ function findHold(admission, chosen) {
   const giveUpAt = Date.now() + PATIENCE * 1000;
   while (Date.now() < giveUpAt) {
     const page = look();
-    if (page.sold_out) return { outcome: "sold_out" };
+    if (page.sold_out && !CANCEL) return { outcome: "sold_out" };
     // The page drops seats from the choice as soon as someone else has them.
     const seats = chosen.filter((id) => page.free.includes(id));
     chosen = [];
@@ -173,7 +179,9 @@ function pay(hold) {
       const now = res.json();
       if (now.booking && now.booking.status === "confirmed") {
         confirmTime.add(Date.now() - start);
-        return { outcome: "confirmed", hold_id: hold.id, seat_ids: now.seat_ids };
+        const bought = { hold_id: hold.id, seat_ids: now.seat_ids, owned_from: new Date().toISOString() };
+        if (CANCEL && Math.random() < 0.4) return changeMind(now.booking.id, bought);
+        return { outcome: "confirmed", ...bought };
       }
       // The card was accepted, and still there are no seats. The money is
       // never taken in either case.
@@ -183,6 +191,21 @@ function pay(hold) {
     sleep(1);
   }
   return { outcome: "never_confirmed" };
+}
+
+/** Clicks "cancel" twice at almost the same moment, as impatient people do. */
+function changeMind(booking, bought) {
+  sleep(between(1, 5));
+  const asked = new Date().toISOString();
+  const request = { method: "POST", url: `${API}/bookings/${booking}/cancel`, params: { responseType: "text", timeout: "20s", tags: { name: "/bookings/ID/cancel" } } };
+  for (const res of http.batch([request, request])) {
+    serverErrors.add(unanswered(res));
+    cancelTime.add(res.timings.duration);
+    if (res.status !== 200 || res.json().status !== "canceled") {
+      return { ...bought, outcome: `cancel_answered_${res.status}` };
+    }
+  }
+  return { ...bought, outcome: "booking_canceled", owned_until: asked };
 }
 
 function shop() {

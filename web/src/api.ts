@@ -64,6 +64,8 @@ export type Event = {
   /** Of the venue. */
   time_zone: string;
   starts_at: string;
+  /** Until then, an order can be cancelled. */
+  cancel_until: string;
   sale_starts_at: string;
   /** How many people the waiting room lets in. */
   admit_per_minute: number;
@@ -94,7 +96,7 @@ export type Hold = {
   total_cents: number;
   expires_at: string;
   /** From the moment the card is authorized. Only "confirmed" means sold. */
-  booking?: { id: string; status: "pending_capture" | "confirmed" | "capture_failed" };
+  booking?: { id: string; status: "pending_capture" | "confirmed" | "capture_failed" | "canceled" };
 };
 
 export type OrderedSeat = {
@@ -109,11 +111,15 @@ export type OrderedSeat = {
 /** What the API calls a booking. */
 export type Order = {
   id: string;
-  status: "pending_capture" | "confirmed" | "capture_failed";
+  status: "pending_capture" | "confirmed" | "capture_failed" | "canceled";
   event: Event;
   seats: OrderedSeat[];
   total_cents: number;
   created_at: string;
+  /** Only when cancelled, like the refund. */
+  canceled_at?: string;
+  /** Missing if nothing was paid. */
+  refund?: "pending" | "done";
 };
 
 export type QueueStatus =
@@ -293,6 +299,8 @@ export const api = {
     request<Checkout>("POST", `/holds/${id(holdId)}/checkout`, undefined, { "Idempotency-Key": idempotencyKey }),
   listOrders: () => request<{ bookings: Order[] }>("GET", "/bookings").then((r) => r.bookings),
   getOrder: (orderId: string) => request<Order>("GET", `/bookings/${id(orderId)}`),
+  /** All its seats together. Cancelling again gives the same answer. */
+  cancelOrder: (orderId: string) => request<Order>("POST", `/bookings/${id(orderId)}/cancel`),
   releaseHold: (holdId: string) => request<void>("DELETE", `/holds/${id(holdId)}`),
 
   checkAdmin: () => request<void>("GET", "/admin/session"),

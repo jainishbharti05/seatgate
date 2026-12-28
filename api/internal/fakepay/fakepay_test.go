@@ -213,7 +213,9 @@ func TestListingGoesThroughAllPagesNewestFirst(t *testing.T) {
 	}
 	// One is too old to be listed, and one was paid and refunded.
 	fake.Change(want[4], func(pi *fakepay.Intent) { pi.Created -= 3600 })
-	fake.Change(want[1], func(pi *fakepay.Intent) { pi.Status, pi.Refunded = "succeeded", true })
+	fake.Change(want[1], func(pi *fakepay.Intent) {
+		pi.Status, pi.AmountReceived, pi.AmountRefunded = "succeeded", pi.Amount, pi.Amount
+	})
 
 	params := &stripe.PaymentIntentListParams{CreatedRange: &stripe.RangeQueryParams{GreaterThanOrEqual: time.Now().Unix() - 600}}
 	params.Limit = stripe.Int64(2) // so that it takes several pages

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var holdA, holdB = uuid.New(), uuid.New()
+var holdA, holdB, holdC = uuid.New(), uuid.New(), uuid.New()
 
 // cleanRun is a run of 4 shoppers in which nothing went wrong. Each test
 // changes one thing in it that the check must notice.
@@ -30,6 +30,63 @@ func cleanRun() run {
 		admitPerMinute: 60,
 		live:           liveReport{Compared: 1},
 	}
+}
+
+// cancelingRun is a clean run in which shopper 2 canceled. Shopper 4 has the seat now.
+func cancelingRun() run {
+	r, at := cleanRun(), func(s int64) time.Time { return time.Unix(s, 0) }
+	r.canceling = true
+	r.shoppers[1].Outcome, r.shoppers[1].OwnedFrom, r.shoppers[1].OwnedUntil = "booking_canceled", at(10), at(15)
+	r.shoppers[3] = shopper{Shopper: 4, Outcome: "confirmed", HoldID: holdC, SeatIDs: []int64{3}, OwnedFrom: at(20)}
+	r.bookings[1].Canceled = true
+	r.bookings = append(r.bookings, booking{HoldID: holdC, SeatIDs: []int64{3}, TotalCents: 5000, ProviderRef: "pi_c"})
+	r.captured["pi_c"] = 5000
+	r.refunded = map[string]int64{"pi_b": 5000}
+	return r
+}
+
+func TestCheckAcceptsACanceledSeatThatIsSoldAgain(t *testing.T) {
+	r := cancelingRun()
+	require.Equal(t, 1, r.soldAgain())
+	for _, r := range check(r) {
+		require.Empty(t, r.problems, r.name)
+	}
+}
+
+func TestCheckNoticesProblemsWithCanceling(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*run)
+		check  string
+	}{
+		"the seat was sold before it was canceled": {func(r *run) { r.shoppers[3].OwnedFrom = time.Unix(14, 0) }, checkSoldTwice},
+		"the refund was never paid":                {func(r *run) { delete(r.refunded, "pi_b") }, checkRefunds},
+		"the refund was paid twice":                {func(r *run) { r.refunded["pi_b"] = 10000 }, checkRefunds},
+		"someone who kept the seats got a refund":  {func(r *run) { r.refunded["pi_c"] = 5000 }, checkRefunds},
+		"the booking is still valid": {func(r *run) {
+			r.bookings[1].Canceled = false
+			delete(r.refunded, "pi_b")
+		}, checkBookings},
+		"no canceled seat was sold again": {func(r *run) {
+			r.shoppers[3] = shopper{Shopper: 4, Outcome: "no_seats"}
+			r.bookings = r.bookings[:2]
+			delete(r.captured, "pi_c")
+		}, checkReports},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := cancelingRun()
+			c.change(&r)
+			require.Equal(t, []string{c.check}, failedChecks(r))
+		})
+	}
+}
+
+func failedChecks(r run) (names []string) {
+	for _, result := range check(r) {
+		if len(result.problems) > 0 {
+			names = append(names, result.name)
+		}
+	}
+	return names
 }
 
 func TestCheckAcceptsACleanRun(t *testing.T) {
@@ -117,13 +174,7 @@ func TestCheckNoticesProblems(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := cleanRun()
 			c.change(&r)
-			var failed []string
-			for _, result := range check(r) {
-				if len(result.problems) > 0 {
-					failed = append(failed, result.name)
-				}
-			}
-			require.Equal(t, []string{c.check}, failed)
+			require.Equal(t, []string{c.check}, failedChecks(r))
 		})
 	}
 }

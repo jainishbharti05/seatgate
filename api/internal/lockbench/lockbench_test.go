@@ -172,7 +172,7 @@ func TestLostLocksWithoutTheFinalConstraint(t *testing.T) {
 	require.Equal(t, "booked", s.status(first, a))
 	require.Equal(t, "booked", s.status(second, b))
 	require.Equal(t, 1, testdb.QueryOne[int](t, s.pool,
-		`SELECT count(*) FROM (SELECT FROM booking_seats GROUP BY seat_id HAVING count(*) > 1) twice`), "seats sold twice")
+		`SELECT count(*) FROM (SELECT FROM booking_seats WHERE live GROUP BY seat_id HAVING count(*) > 1) twice`), "seats sold twice")
 }
 
 func TestASoldSeatStaysSoldWithoutItsLock(t *testing.T) {

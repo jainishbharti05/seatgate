@@ -23,10 +23,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jainishbharti05/seatgate/api/internal/auth"
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
 	"github.com/jainishbharti05/seatgate/api/internal/fakepay"
 	"github.com/jainishbharti05/seatgate/api/internal/hold"
 	"github.com/jainishbharti05/seatgate/api/internal/payment"
 	"github.com/jainishbharti05/seatgate/api/internal/testdb"
+	"github.com/jainishbharti05/seatgate/api/internal/ticket"
 	"github.com/jainishbharti05/seatgate/api/internal/waitroom"
 )
 
@@ -225,7 +227,25 @@ func TestCrashOfTheWorker(t *testing.T) {
 			th.skipLeases()
 			th.startProcess("worker")
 			th.eventually(p.h, refunded)
-			require.True(t, th.fake.Intent(p.ref).Refunded)
+			require.Equal(t, p.h.TotalCents, th.fake.Intent(p.ref).AmountRefunded)
+		})
+		t.Run("refund of a canceled booking "+name, func(t *testing.T) {
+			th := newTheatre(t, 0)
+			p := th.checkout()
+			require.NoError(t, th.fake.Pay(p.ref))
+			seller := th.startProcess("worker")
+			th.eventually(p.h, sold)
+			seller.kill()
+			id := testdb.QueryOne[uuid.UUID](t, th.pool, `SELECT id FROM bookings`)
+			_, err := booking.NewService(th.pool, ticket.NewCodes([]byte("unused"))).Cancel(t.Context(), p.user, id)
+			require.NoError(t, err)
+			th.killWorkerAt("refund", when)
+			require.Equal(t, "released canceled refund_pending", th.state(p.h))
+			th.skipLeases()
+			th.startProcess("worker")
+			th.eventually(p.h, "released canceled refunded")
+			require.Equal(t, p.h.TotalCents, th.fake.Intent(p.ref).AmountRefunded)
+			testdb.RequireCleanAudits(t, th.pool)
 		})
 		t.Run("create "+name, func(t *testing.T) {
 			th := newTheatre(t, 0)
@@ -330,7 +350,7 @@ func (th *theatre) requireSoldOnce(purchases ...purchase) {
 		if pi.Status == "succeeded" {
 			paid++
 			require.Equal(th.t, pi.Amount, pi.AmountReceived)
-			require.False(th.t, pi.Refunded)
+			require.Zero(th.t, pi.AmountRefunded)
 		}
 	}
 	require.Equal(th.t, len(purchases), paid, "captures")

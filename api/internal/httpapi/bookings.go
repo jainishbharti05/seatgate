@@ -1,6 +1,10 @@
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/jainishbharti05/seatgate/api/internal/booking"
+)
 
 func (s *server) listBookings(w http.ResponseWriter, r *http.Request) {
 	bookings, err := s.Bookings.List(r.Context(), userID(r))
@@ -18,6 +22,20 @@ func (s *server) getBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := s.Bookings.Get(r.Context(), userID(r), bookingID)
+	s.writeBooking(w, r, b, err)
+}
+
+func (s *server) cancelBooking(w http.ResponseWriter, r *http.Request) {
+	bookingID, err := pathID(r, "booking_id")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	b, err := s.Cancellations.Cancel(r.Context(), userID(r), bookingID)
+	s.writeBooking(w, r, b, err)
+}
+
+func (s *server) writeBooking(w http.ResponseWriter, r *http.Request, b booking.Booking, err error) {
 	if err != nil {
 		s.writeError(w, r, err)
 		return
