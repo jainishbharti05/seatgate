@@ -25,7 +25,7 @@ End of week 1: a complete purchase works, including real sandbox payments, and t
 | **8** (3 h) | Static waiting page, live seat map over server-sent events | `make load-sale` queues people and still sells every seat once. A second browser sees a held seat within half a second. |
 | **9** (2 h) | Rate limits with the in-memory fallback, request cap, 429 handling in the browser | `make load-limits` shows 429 with `Retry-After`. With Redis stopped, a person who has a token can still buy. |
 | **10** (3 h) | Admin: sign in, create an event from sections, rows and prices, change the rate, watch queue and sales | Create an event in the browser, raise the rate and see admissions speed up within 5 seconds |
-| **11** (2 h) | Traces, metrics, Prometheus alerts | One hold request shows as one trace with its SQL. Stopping the worker fires the queue alert. |
+| **11** (2 h) | Traces, metrics, Prometheus alerts | `make up OBSERVE=1 check-alert`: one hold request shows as one trace with its SQL. Stopping the worker fires the queue alert. |
 
 ## Week 3: 10 hours
 

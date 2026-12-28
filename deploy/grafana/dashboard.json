@@ -309,7 +309,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(max by (event_id) (seatgate_queue_admission_rate))",
+     "expr": "sum(max by (event_id) (seatgate_queue_admission_rate) and max by (event_id) (seatgate_queue_length) > 0)",
      "legendFormat": "rate"
     }
    ],
@@ -499,8 +499,8 @@
   {
    "id": 10,
    "type": "timeseries",
-   "title": "Time to answer, 95th percentile",
-   "description": "The five slowest routes.",
+   "title": "Time for other requests, 95th percentile",
+   "description": "Checkout includes the time that Stripe or fakepay takes.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -518,8 +518,8 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "topk(5, histogram_quantile(0.95, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket[1m]))))",
-     "legendFormat": "{{http_request_method}} {{http_route}}"
+     "expr": "histogram_quantile(0.95, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{http_route=~\"/api/events/{event_id}/(seats|queue)|/api/session|/api/holds/{hold_id}/checkout\"}[1m])))",
+     "legendFormat": "{{http_route}}"
     }
    ],
    "fieldConfig": {
@@ -599,8 +599,8 @@
   {
    "id": 12,
    "type": "timeseries",
-   "title": "Database connections in use",
-   "description": "The booking pool has 20 per api instance, the read pool 4, the worker 8.",
+   "title": "Average wait for a database connection",
+   "description": "When this rises, the pool is too small or its queries are too slow.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -618,13 +618,13 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "max by (pool) (pgxpool_acquired_connections)",
+     "expr": "sum by (pool) (rate(pgxpool_empty_acquire_wait_time_nanoseconds_total[1m])) / sum by (pool) (rate(pgxpool_acquires_total[1m])) / 1e9",
      "legendFormat": "{{pool}}"
     }
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "short",
+     "unit": "s",
      "min": 0,
      "custom": {
       "lineWidth": 2,

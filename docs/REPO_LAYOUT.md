@@ -31,7 +31,9 @@ seatgate/
       seatmap/            snapshot loop and server-sent events
       ratelimit/          Redis limiter with in-memory fallback
       worker/             runs the background loops
-      telemetry/          slog, OpenTelemetry
+      telemetry/          sends traces, serves metrics, puts trace ids into logs
+      monitor/            measures the queues and how far the worker is behind
+      testotel/           records traces and metrics in tests
       store/              sqlc output and transaction helper
       lockbench/          Redis-lock versions, build tag "lockbench"
     db/
@@ -44,7 +46,9 @@ seatgate/
     compose.yaml          two api instances, worker, nginx, Postgres, Redis, fakepay
     compose.stripe.yaml   added by `make up-stripe`: the Stripe sandbox instead of fakepay
     compose.load.yaml     added by the `make load-...` commands: k6 and a separate database
-    compose.observability.yaml
+    compose.observability.yaml  added by OBSERVE=1: Jaeger, Prometheus, Grafana
+    prometheus/           alert rules, their tests, and the check that fires one
+    grafana/              the dashboard
     nginx/
     terraform/
   docs/                   this folder
@@ -84,7 +88,9 @@ STRIPE_API_BASE=
 # Public by design, used in the browser
 VITE_STRIPE_PUBLISHABLE_KEY=pk_test_replace_me
 
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_EXPORTER_OTLP_ENDPOINT=
+TRACE_RATIO=
+METRICS_ADDR=
 ```
 
 ## Additions to `.gitignore`

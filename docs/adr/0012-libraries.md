@@ -20,7 +20,10 @@ Versions and maintenance were checked before choosing. Versions and dates are fr
 | redis/go-redis v9 | 9.24.1 | 2026-11-27 | Keep |
 | stripe-go | 87.3.0 | 2026-12-17 | Keep and pin. Major versions arrive every few months, from v84 to v87 this year. |
 | golang-jwt/jwt v5 | 5.4.0 | 2026-11-30 | Keep |
-| OpenTelemetry Go | 1.48.0 | 2026-12-03 | Keep |
+| OpenTelemetry Go | 1.48.0 | 2026-12-03 | Keep. Its Prometheus exporter is 0.70.0 and its HTTP client part 0.73.0. |
+| exaring/otelpgx | 0.14.0 | 2026-12-03 | Added on day 11. Traces pgx queries and measures the pools. Below 1.0, so pin it. |
+| go-redis/extra/redisotel v9 | 9.24.1 | 2026-11-27 | Added on day 11. Part of go-redis. |
+| prometheus/client_golang | 1.25.0 | 2026-10-08 | Added on day 11. Serves the metrics page and Go's own numbers. |
 | testcontainers-go | 0.45.0 | 2026-11-05 | Keep. Still below 1.0, so pin it. |
 | stretchr/testify | 1.12.1 | 2026-08-17 | Keep, using only `require` |
 | golang.org/x/time | 0.16.0 | 2026-08-19 | Add, for the in-memory rate limit |

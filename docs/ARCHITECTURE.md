@@ -113,9 +113,10 @@ Protection is layered, cheapest first:
 | --- | --- | --- |
 | booking (api) | 20 | holds and checkout |
 | read (api) | 4 | events, seat map and its live changes, bookings, admin, webhook inbox |
+| monitor (api) | 1 | metrics, only with `METRICS_ADDR` |
 | worker | 8 | sweeper, payments, webhooks |
 
-Two api instances and one worker use at most 56 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
+Two api instances and one worker use at most 58 connections. Check this against `max_connections` on the smallest RDS size before the AWS run.
 
 **Rate limits**
 
@@ -156,17 +157,40 @@ Two api instances and one worker use at most 56 connections. Check this against 
 
 ## Observability
 
-- **Logs:** JSON through `log/slog`, with request id, trace id, event id and hold id. Never emails, tokens or client secrets.
-- **Traces:** OpenTelemetry to Jaeger in Docker Compose. One trace covers a hold request including its SQL. Webhook work starts a new trace linked to the payment id.
-- **Metrics:** the OpenTelemetry metrics SDK with a Prometheus endpoint, plus Prometheus and Grafana in Compose.
+`make up OBSERVE=1` adds Jaeger, Prometheus and Grafana to the local system. It works with `make up-stripe` and the load tests too. Without it the services send no traces and serve no metrics.
 
-| Metric | Alert |
+- **Logs:** JSON through `log/slog`, with the request id, and the trace id if the request is traced. Never emails, tokens or client secrets.
+- **Traces:** OpenTelemetry to Jaeger. One trace covers a request with its SQL, its Redis commands and its calls to Stripe. Each webhook and each step of a payment in the worker is a trace of its own. All of a purchase has `seatgate.payment_id` or `seatgate.hold_id`, so searching for it finds the parts.
+- **Metrics:** the OpenTelemetry metrics SDK with a Prometheus endpoint on its own port, set by `METRICS_ADDR`. nginx doesn't pass it on, and it must not be public.
+
+What is left out on purpose:
+
+- SQL appears without its values, and Redis commands without their keys, because those have user ids and addresses in them.
+- A trace id that a visitor sends is ignored.
+- Queries of the background loops start no traces, because there are many every second.
+- Health checks and live seat maps are neither traced nor timed.
+- `TRACE_RATIO` keeps a share of the traces. Load tests keep 5%.
+
+**The api measures the queue and the backlog, not the worker.** They must not disappear when the worker does. Every api instance reads them from Postgres and Redis when Prometheus asks, over a connection of its own, and reports the same numbers. So alerts use the maximum over the instances.
+
+| Alert | Fires when |
 | --- | --- |
-| `seatgate_queue_length` | Above 5,000 for 2 minutes, or not shrinking for 2 minutes while seats remain |
-| `seatgate_booking_requests_total` by result | Server errors above 1% for 1 minute. A 409 for a taken seat is not an error. |
-| `seatgate_hold_expiry_lag_seconds` | Oldest expired hold not yet swept is over 5 seconds |
-| `seatgate_payment_oldest_unfinished_seconds` | Over 120 seconds past its due time |
-| `seatgate_audit_violations` | Anything above 0 |
+| `QueueStuck` | For 90 seconds, fewer than half as many people get in as the rate says, while people wait and seats remain |
+| `QueueLong` | More than 5,000 people wait for 2 minutes |
+| `BookingErrors` | More than 1% of the booking requests fail for 1 minute. A 409 for a taken seat or a 429 is not an error. |
+| `HoldsNotSwept` | An expired hold waits more than 5 seconds for the sweeper |
+| `PaymentsStuck` | A payment has been waiting for the worker for more than 120 seconds |
+| `CaptureRefused` | A booking was undone because the money could not be taken |
+| `AuditViolation` | The hourly audit found anything |
+| `DatabaseDown` | No api instance gets an answer from Postgres, or from Redis, for 30 seconds. The other alerts are blind then. |
+| `ApiDown` | No api instance answers Prometheus for 30 seconds |
+
+The rules are in `deploy/prometheus/alerts.yml`. Prometheus shows alerts on its page and Grafana counts them. Nobody gets a message, because there is no Alertmanager.
+
+Two rules differ from the first plan:
+
+- The plan said "the queue is not shrinking". A healthy queue also grows while more people join than the rate lets in, so that would be a false alarm at the start of every big sale. And without a worker, everyone who joins still lets one person in, so "nobody gets in" would miss it. Half of the rate separates the two cases.
+- The plan measured payments from their due time. A payment that fails again and again gets a new due time at every attempt, so it would never look late. Now the time counts from when the work came up.
 
 ## Where it runs
 

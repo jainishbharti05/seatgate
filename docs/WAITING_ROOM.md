@@ -39,7 +39,7 @@ All keys for one event share the hash tag `{<event_id>}`, so a script can touch 
 | `wr:{e}:queue` | sorted set | user id, scored by place. Lobby users have a random score below 10^9. Later users have the Redis time in milliseconds, which is always larger. People who arrive in the same millisecond are in order of their id. |
 | `wr:{e}:seen` | sorted set | user id, scored by the last time they polled |
 | `wr:{e}:admitted` | sorted set | user id, scored by when their admission expires |
-| `wr:{e}:bucket` | hash | `tokens` and `ts` for the admission rate |
+| `wr:{e}:bucket` | hash | `tokens` and `ts` for the admission rate, and `total`, how many people were let in so far, for the metrics |
 | `wr:{e}:epoch` | string | random id made when the keys are first created. A new value means Redis lost its data. |
 | `wr:{e}:restored` | set | users who already used an old ticket in this epoch |
 | `wr:{e}:pause` | string with a 30 s expiry | set after data loss, so people can get their places back before admissions resume |
