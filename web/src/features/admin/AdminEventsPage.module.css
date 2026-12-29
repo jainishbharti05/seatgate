@@ -1,4 +1,0 @@
-.events { max-width: 960px; margin: 18px 0 64px; }
-.events li { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: center; justify-content: space-between; padding: 8px 0; }
-.events li + li { border-top: 1px solid var(--empty); }
-.events a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }

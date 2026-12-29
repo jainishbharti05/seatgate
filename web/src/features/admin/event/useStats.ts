@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { adminApi } from "../../api/admin";
-import type { Stats } from "../../api/types";
-import type { Explain } from "./explain";
+import { adminApi } from "../../../api/admin";
+import type { Stats } from "../../../api/types";
+import type { Explain } from "../explain";
 
 const REFRESH_MS = 1000;
 

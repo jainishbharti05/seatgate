@@ -4,13 +4,14 @@ import type { Route } from "../../app/routes";
 import { Header } from "../../components/Header";
 import { paths } from "../../lib/paths";
 import { usePageTitle } from "../../lib/usePageTitle";
-import { AdminEventPage } from "./AdminEventPage";
-import { AdminEventsPage } from "./AdminEventsPage";
+import { EventPage } from "./event/EventPage";
+import { EventsPage } from "./events/EventsPage";
 import { isSignedOut, messageOf, type Explain } from "./explain";
 import { GatePage } from "./gate/GatePage";
+import { NewEventPage } from "./newEvent/NewEventPage";
 import { SignIn } from "./SignIn";
 
-export type AdminRoute = Extract<Route, { page: "admin" | "adminEvent" | "gate" }>;
+export type AdminRoute = Extract<Route, { page: "admin" | "newEvent" | "adminEvent" | "gate" }>;
 
 /** The frame of all admin pages. It shows them only to someone who is signed in. */
 export default function AdminPage({ route }: { route: AdminRoute }) {
@@ -56,9 +57,11 @@ export default function AdminPage({ route }: { route: AdminRoute }) {
 function SignedInPage({ route, explain }: { route: AdminRoute; explain: Explain }) {
   switch (route.page) {
     case "admin":
-      return <AdminEventsPage explain={explain} />;
+      return <EventsPage explain={explain} />;
+    case "newEvent":
+      return <NewEventPage explain={explain} />;
     case "adminEvent":
-      return <AdminEventPage eventId={route.id} explain={explain} />;
+      return <EventPage eventId={route.id} explain={explain} />;
     case "gate":
       return <GatePage eventId={route.id} explain={explain} />;
   }

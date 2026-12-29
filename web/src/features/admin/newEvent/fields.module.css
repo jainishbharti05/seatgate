@@ -1,0 +1,19 @@
+.form { display: grid; gap: 52px; }
+.part { display: grid; gap: 18px; }
+.part h2 { margin-bottom: 2px; }
+/* It has to stay on the page, or screen readers would miss what it says later. */
+.part p:empty { margin-top: -18px; }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: end; }
+.long { grid-column: span 2; }
+.whole { grid-column: 1 / -1; }
+
+.section { padding: 20px 24px 12px; }
+.section legend { float: left; width: 100%; margin-bottom: 12px; font-size: 1.1rem; font-weight: 600; }
+.sectionFields { display: grid; clear: both; grid-template-columns: 1.6fr 1.2fr 0.8fr 1.1fr; gap: 14px; align-items: end; }
+.sectionEnd { display: flex; gap: 20px; align-items: center; justify-content: space-between; min-height: 48px; }
+
+@media (max-width: 700px) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .long { grid-column: auto; }
+  .sectionFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -1,7 +1,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { adminCookies, type Cookies } from "./adminSession";
 import { buyTwoSeats, myTickets } from "./buy";
 import { deleteEvents, newEvent } from "./database";
 
@@ -15,14 +16,9 @@ test.use({
   },
 });
 
-// One sign-in for all tests here, because the server allows 10 a minute.
-let cookies: Parameters<BrowserContext["addCookies"]>[0];
+let cookies: Cookies;
 test.beforeAll(async ({ playwright, baseURL }) => {
-  const visitor = await playwright.request.newContext({ baseURL });
-  const answer = await visitor.post("/api/admin/session", { data: { username: "admin", password: "seatgate" } });
-  expect(answer.status()).toBe(204);
-  cookies = (await visitor.storageState()).cookies;
-  await visitor.dispose();
+  cookies = await adminCookies(playwright.request, baseURL);
 });
 test.afterEach(deleteEvents);
 

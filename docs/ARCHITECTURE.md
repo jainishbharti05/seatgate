@@ -146,14 +146,14 @@ Two api instances and one worker use at most 58 connections. Postgres allows 100
 
 ## Admin page
 
-`/admin` creates events, changes the admission rate, shows the queue and the sales, and scans tickets. Its code is a separate file that shoppers don't load.
+`/admin` lists the events by day, `/admin/new` creates one, and `/admin/events/{id}` shows its queue and sales and changes the admission rate. Its code is a separate file that shoppers don't load.
 
 - There is one admin. The name and a bcrypt hash of the password come from the configuration. Without a hash nobody can sign in.
 - The session is a signed cookie like the shoppers' one, but it lasts 12 hours, is sent only to `/api/admin`, and ends when the password changes. Signing out deletes it from the browser. A copy of it would work until it ends, because the server stores no sessions.
 - The browser chooses the id of a new event. If the answer gets lost, sending it again finds the event instead of making a second one.
 - An event has at most 5,000 seats. Load tests cover 500, so test a larger one before you rely on it.
 - `/admin/events/{id}/gate` scans tickets with the camera, or takes typed codes. Postgres decides who gets in, once per ticket. [ADR 0018](adr/0018-one-scan-per-ticket.md) has the details.
-- The page asks for new numbers one second after the last answer. The sales come from Postgres and the queue from Redis, so without Redis the sales are still there.
+- The page asks for new numbers one second after the last answer. The sales come from Postgres and the queue from Redis, so without Redis the sales are still there. The picture of the hall uses the same live seat map as the shop.
 - A new rate is stored in Postgres. The worker reads it at its next run, within 250 ms, and the api instances within 5 seconds.
 
 ## Security basics

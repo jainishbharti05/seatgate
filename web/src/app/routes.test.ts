@@ -9,6 +9,7 @@ test("every address that we link to leads to its page", () => {
   expect(matchRoute(paths.orders)).toMatchObject({ page: "orders" });
   expect(matchRoute(paths.order("c"))).toEqual({ page: "order", id: "c" });
   expect(matchRoute(paths.admin)).toMatchObject({ page: "admin" });
+  expect(matchRoute(paths.newEvent)).toMatchObject({ page: "newEvent" });
   expect(matchRoute(paths.adminEvent("d"))).toEqual({ page: "adminEvent", id: "d" });
   expect(matchRoute(paths.gate("e"))).toEqual({ page: "gate", id: "e" });
 });

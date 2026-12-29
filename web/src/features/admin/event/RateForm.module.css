@@ -1,0 +1,6 @@
+.form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.form label { flex: 1 1 7rem; }
+.form [type="submit"] { min-height: 50px; } /* as high as the field next to it */
+/* It has to stay on the page, or screen readers would miss the first notice. */
+.form p { flex-basis: 100%; }
+.form p:empty { margin-top: -12px; }

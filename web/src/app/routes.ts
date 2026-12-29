@@ -1,8 +1,8 @@
-// Which page belongs to an address. Eight pages don't need a router library:
+// Which page belongs to an address. Nine pages don't need a router library:
 // nginx serves the same file for every path, and each link loads a new page.
 
 type PageWithId = "title" | "event" | "order" | "adminEvent" | "gate";
-type PageWithoutId = "home" | "orders" | "admin";
+type PageWithoutId = "home" | "orders" | "admin" | "newEvent";
 
 // One member for each page, so that a check of the page tells TypeScript the rest.
 export type Route =
@@ -15,6 +15,7 @@ const PATTERNS: [Route["page"], RegExp][] = [
   ["orders", /^\/orders$/],
   ["order", /^\/orders\/([^/]+)$/],
   ["admin", /^\/admin$/],
+  ["newEvent", /^\/admin\/new$/],
   ["adminEvent", /^\/admin\/events\/([^/]+)$/],
   ["gate", /^\/admin\/events\/([^/]+)\/gate$/],
 ];

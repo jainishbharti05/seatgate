@@ -1,2 +1,0 @@
-/* As many fields next to each other as fit. */
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 16px; align-items: end; }

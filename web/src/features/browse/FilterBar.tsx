@@ -1,4 +1,5 @@
 import type { Category } from "../../api/types";
+import { Choices } from "../../components/Choices";
 import { DayTiles } from "../../components/DayTiles";
 import { price } from "../../lib/money";
 import styles from "./FilterBar.module.css";
@@ -16,11 +17,7 @@ export function FilterBar({ all, filters, change }: { all: Found[]; filters: Fil
   const languages = [...new Set([...languagesOf(all), filters.language])].filter(Boolean);
   return (
     <div className={styles.bar}>
-      <div className={styles.kinds} role="group" aria-label="Category">
-        {KINDS.map(([value, name]) => (
-          <button key={value} type="button" aria-pressed={value === filters.category} onClick={() => change({ category: value })}>{name}</button>
-        ))}
-      </div>
+      <Choices label="Category" choices={KINDS} value={filters.category} onChoose={(category) => change({ category })} />
       <div>
         <label>
           <span className="visually-hidden">Language</span>

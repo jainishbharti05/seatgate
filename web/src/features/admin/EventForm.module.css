@@ -1,4 +1,0 @@
-.form { display: grid; gap: 20px; justify-items: start; max-width: 960px; }
-.form > :not(button) { width: 100%; }
-.form fieldset { display: grid; gap: 14px; }
-.form legend { float: left; width: 100%; font-size: 1.1rem; font-weight: 600; }

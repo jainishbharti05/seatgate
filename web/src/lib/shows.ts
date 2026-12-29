@@ -24,3 +24,8 @@ export const availabilityLabel: Record<Availability, string> = {
 
 /** True once the sale has started. */
 export const isOnSale = (showtime: { sale_starts_at: string }, now: number) => Date.parse(showtime.sale_starts_at) <= now;
+
+/** Late people still need their ticket and the gate, so a show is over only some hours after its start. */
+const OVER_AFTER_MS = 4 * 60 * 60 * 1000;
+
+export const isOver = (showtime: { starts_at: string }, now: number) => Date.parse(showtime.starts_at) + OVER_AFTER_MS < now;

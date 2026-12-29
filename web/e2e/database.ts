@@ -64,6 +64,13 @@ export function startIn(eventId: string, hours: number) {
   sql(`UPDATE events SET starts_at = now() + interval '${hours} hours' WHERE id = '${eventId}'`);
 }
 
+/** Moves the sale and the show into the past. */
+export function endYesterday(eventId: string) {
+  sql(`
+    UPDATE events SET starts_at = now() - interval '1 day', sale_starts_at = now() - interval '2 days', lobby_opens_at = now() - interval '2 days'
+    WHERE id = '${eventId}'`);
+}
+
 /** Moves the start to noon at the venue, in two days. */
 export function startAtNoon(eventId: string) {
   sql(`

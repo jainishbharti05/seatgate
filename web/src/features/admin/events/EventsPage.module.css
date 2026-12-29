@@ -1,0 +1,15 @@
+.head { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; justify-content: space-between; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px 34px; align-items: center; margin: 22px 0 20px; }
+.search { flex: 0 1 380px; }
+
+/* The day stays in view while its shows scroll by. */
+.day { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 8px 32px; align-items: start; padding: 14px 0; border-top: 1px solid var(--empty); }
+.day h2 { position: sticky; top: 0; padding: 14px 0; font-size: 1.2rem; line-height: 1.25; letter-spacing: -0.015em; }
+.day h2::first-letter { text-transform: uppercase; }
+
+@media (max-width: 860px) {
+  .bar { gap: 8px 24px; }
+  .search { flex-basis: 100%; }
+  .day { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .day h2 { z-index: 1; padding: 10px 0; background: var(--bg); }
+}
