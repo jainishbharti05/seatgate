@@ -13,6 +13,30 @@
 | Order survives a Redis restart | A test that wipes Redis in the middle of a queue |
 | It stays fast | Published p95 from k6 |
 
+## Commands
+
+These need Docker, and anything else the last column names. The load tests use a database of their own, and `make up` brings yours back.
+
+| Command | What it shows | Takes or needs |
+| --- | --- | --- |
+| `make load-spike` | 1,000 shoppers want 500 seats at once, through nginx and two api instances | 2 minutes |
+| `make load-sale` | The same crowd waits in line, and nobody gets in faster than the rate allows | 2 to 4 minutes |
+| `make load-cancel` | 4 in 10 buyers cancel while others wait for their seats. No seat has two owners at once, and each refund is paid once. | 2 minutes |
+| `make load-limits` | Someone who asks too often gets 429 with `Retry-After`, and others can still buy, also with Redis stopped | 1 minute |
+| `make demo-failure` | Four parts fail during a sale | 6 minutes |
+| `make load-compare` | Postgres holds against Redis locks | 20 minutes, `make down` first |
+| `make test-holds` | One seat never has two owners. The same test must catch a version that is broken on purpose. Nobody gets more than ten seats either. | Go |
+| `make test-payments` | Webhooks sent twice, out of order or never still give one booking and one charge | Go |
+| `make test-crash` | The same when the api and the worker are killed at every step of a payment | Go |
+| `make test-cancel` | Someone cancels while a gate scans the tickets: they get in or get the money back, never both | Go |
+| `make test-gate` | 50 scans of one ticket at the same moment let in one person. The same test must catch a version that is broken on purpose. | Go |
+| `make test-waitroom` | Four workers keep to one rate, and the line survives when Redis loses everything | Go |
+| `make test-web` | Prices, times, names of seats and addresses of pages in the web app | Node |
+| `make test-browser` | People buy, wait, lose seats and get their tickets scanned in real browsers | 5 minutes, Node, and `make up` first |
+| `make up OBSERVE=1 check-alert` | An alert fires when the worker stops while people wait | 2 to 5 minutes |
+| `make test-stripe` | `fakepay` gives the same answers as the Stripe sandbox | Go and the keys in `.env` |
+| `make test-terraform` | The AWS setup is valid. It needs no AWS account. | 1 minute |
+
 ## Go tests
 
 Integration tests use testcontainers-go to start real Postgres and Redis containers. No database mocks. One container per test package, and each test creates its own event, so tests can run in parallel. Everything runs with `go test -race`.

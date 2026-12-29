@@ -12,6 +12,7 @@ Read in this order:
 
 Reference:
 
+- [RUNNING.md](RUNNING.md): addresses, the Stripe sandbox, real movies from TMDB
 - [DATA_MODEL.md](DATA_MODEL.md): tables and the exact SQL, with why it is safe
 - [WAITING_ROOM.md](WAITING_ROOM.md): queue, admission rate, tokens, Redis restarts
 - [openapi.yaml](openapi.yaml): the HTTP API
