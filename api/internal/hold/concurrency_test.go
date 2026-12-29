@@ -474,7 +474,14 @@ func newTill(t *testing.T, pool *pgxpool.Pool, dropRate float64) *till {
 			}
 		})
 	}
-	t.Cleanup(func() { stop(); workers.Wait(); fake.Wait() }) // runs before the servers close
+	t.Cleanup(func() {
+		stop()
+		workers.Wait()
+		// A capture that a worker gave up on can still be running, and would send
+		// one more webhook. Close waits for it, so Wait then sees all of them.
+		stripe.Close()
+		fake.Wait()
+	})
 	return &till{fake, payment.NewService(pool, client, slog.New(slog.DiscardHandler)), hold.NewService(pool)}
 }
 
