@@ -4,10 +4,12 @@ A `Makefile` at the top makes each acceptance check one command.
 
 ```text
 seatgate/
+  README.md, CONTRIBUTING.md, SECURITY.md
   Makefile
   .env.example
   .gitignore
   .github/workflows/      ci.yml (tests), loadtest.yml (started by hand)
+  .github/pull_request_template.md
   .github/dependabot.yml  a pull request with library updates once a month
   .githooks/              pre-commit secret scan, turned on with `make hooks`
   api/

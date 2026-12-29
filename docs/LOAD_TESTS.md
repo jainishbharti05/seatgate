@@ -69,7 +69,7 @@ The shoppers open the page of the event directly. The home page and the page of 
 - **While the worker is dead, nobody is let in and nothing is confirmed.** Both went on by themselves once it was back.
 - **The line survived the kill of Redis.** 0.3% of 23,090 requests failed in the whole run, and nobody had to give up. 15 live seat maps lost their connection and opened it again.
 
-The sale was checked every 250 ms, so the times are only that exact. A run before the last features, on commit f291782, gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery. So did the run in the [video](seatgate-demo.mp4), where one visitor in a browser took part too.
+The sale was checked every 250 ms, so the times are only that exact. A run before the last features, on commit f291782, gave the same picture: 500 seats sold, none twice, and at most 1.1 seconds from repair to recovery. In the run in the [video](seatgate-demo.mp4), on 2026-12-29 at commit 0e8a662, one visitor in a browser took part too: 500 seats sold in 230 bookings, none twice, and at most 1.2 seconds from repair to recovery.
 
 ## Postgres holds or Redis locks
 

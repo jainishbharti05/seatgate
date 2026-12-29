@@ -48,7 +48,7 @@ seed: ## Add sample movies and shows in three cities, and a demo event with 500 
 
 import-movies: ## Copy films that are in cinemas now from TMDB (needs `make up` and the free token in .env)
 	@export TMDB_READ_TOKEN="$(if $(wildcard .env),$(call from_env,TMDB_READ_TOKEN))"; \
-	test -n "$$TMDB_READ_TOKEN" || { echo "There is no TMDB_READ_TOKEN in .env. The README says how to get one. Until then the sample films stay."; exit 1; }; \
+	test -n "$$TMDB_READ_TOKEN" || { echo "There is no TMDB_READ_TOKEN in .env. docs/RUNNING.md says how to get one. Until then the sample films stay."; exit 1; }; \
 	$(COMPOSE) run --rm --no-deps -T -e TMDB_READ_TOKEN -e TMDB_API_BASE worker import-movies
 	@echo "Films: http://localhost:8080/?category=movie"
 

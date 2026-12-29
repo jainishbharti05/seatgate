@@ -33,4 +33,4 @@ Each seat gets its own ticket, so friends can arrive one by one. Its code has 16
 - With a new `TICKET_KEY`, all tickets that were sent out stop working. The website would show the new codes, but the emails stay wrong.
 - The api and the worker need the same key.
 - An email with six tickets waits in Postgres with about 7 KB of pictures until it is sent, and is then deleted.
-- If the mail server is down for more than three days, the email is never sent. The tickets are still under "Your orders".
+- If the mail server is down for more than three days, the email is never sent. The tickets are still under "Your tickets".
