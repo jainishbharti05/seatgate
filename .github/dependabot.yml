@@ -9,10 +9,19 @@ updates:
     directory: /web
     schedule: {interval: monthly}
     groups: {npm: {patterns: ["*"]}}
+    ignore:
+      # The types must match the Node that we run, see below.
+      - {dependency-name: "@types/node", update-types: ["version-update:semver-major"]}
   - package-ecosystem: docker
     directories: [/api, /web]
     schedule: {interval: monthly}
     groups: {images: {patterns: ["*"]}}
+    ignore:
+      # CI and the build use the same Node, so a new one is a change to both.
+      - {dependency-name: node, update-types: ["version-update:semver-major"]}
+      # Odd numbers such as 1.31 are nginx's development line. Go to the next even
+      # one by hand.
+      - {dependency-name: nginx, update-types: ["version-update:semver-major", "version-update:semver-minor"]}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: monthly}
