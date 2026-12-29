@@ -8,6 +8,7 @@ export const paths = {
   orders: "/orders",
   order: (orderId: string) => `/orders/${orderId}`,
   admin: "/admin",
+  newEvent: "/admin/new",
   adminEvent: (eventId: string) => `/admin/events/${eventId}`,
   gate: (eventId: string) => `/admin/events/${eventId}/gate`,
 };

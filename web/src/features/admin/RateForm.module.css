@@ -1,3 +1,0 @@
-.form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-.form label { width: 9rem; }
-.form p { flex-basis: 100%; color: var(--quiet); }

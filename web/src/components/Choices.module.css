@@ -1,0 +1,30 @@
+.choices { display: flex; gap: 0 22px; }
+.choices button {
+  position: relative;
+  flex: none;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+}
+.choices button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+/* Someone sits down below the chosen one. */
+.choices button::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 12px;
+  height: 0;
+  margin-left: -6px;
+  border-radius: 5px 5px 2px 2px;
+  background: currentColor;
+  transition: height 0.25s var(--ease);
+}
+.choices button[aria-pressed="true"]::after { height: 8px; }
+
+@media (max-width: 700px) {
+  /* To the edges of the screen, where the words that don't fit scroll away. */
+  .choices { margin-inline: calc(-1 * var(--side)); padding-inline: var(--side); overflow-x: auto; scrollbar-width: none; }
+}

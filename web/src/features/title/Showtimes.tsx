@@ -5,7 +5,7 @@ import { price } from "../../lib/money";
 import { paths } from "../../lib/paths";
 import { availabilityLabel, isOnSale } from "../../lib/shows";
 import { clock, dayAndTime, dayKey, isOtherTime } from "../../lib/time";
-import { SeatsLeft } from "./SeatsLeft";
+import { SeatsLeft } from "../../components/SeatsLeft";
 import styles from "./Showtimes.module.css";
 
 /** A link needs no map service of our own, and nobody is tracked before they press it. */

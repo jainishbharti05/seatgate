@@ -1,2 +1,10 @@
-.form { display: grid; gap: 16px; max-width: 400px; }
+.page { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 32px 64px; align-items: center; }
+.form { display: grid; gap: 16px; }
 .form h1 { font-size: 2rem; }
+.picture { aspect-ratio: 48 / 30; }
+
+@media (max-width: 860px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  .form { max-width: 400px; }
+  .picture { display: none; }
+}

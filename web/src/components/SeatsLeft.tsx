@@ -1,4 +1,4 @@
-import type { Availability } from "../../api/types";
+import type { Availability } from "../api/types";
 import styles from "./SeatsLeft.module.css";
 
 const SEATS = 8;

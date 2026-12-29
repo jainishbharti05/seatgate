@@ -1,31 +1,5 @@
 .bar { display: flex; flex-wrap: wrap; gap: 8px 34px; align-items: center; justify-content: space-between; margin-bottom: 28px; }
 
-.kinds { display: flex; gap: 0 22px; }
-.kinds button {
-  position: relative;
-  flex: none;
-  min-height: 48px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--quiet);
-}
-.kinds button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
-/* Someone sits down below the chosen one. */
-.kinds button::after {
-  content: "";
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  width: 12px;
-  height: 0;
-  margin-left: -6px;
-  border-radius: 5px 5px 2px 2px;
-  background: currentColor;
-  transition: height 0.25s var(--ease);
-}
-.kinds button[aria-pressed="true"]::after { height: 8px; }
-
 .select {
   height: 48px;
   padding-right: 4px;
@@ -37,5 +11,4 @@
 
 @media (max-width: 700px) {
   .bar > * { width: 100%; }
-  .kinds { margin-inline: calc(-1 * var(--side)); padding-inline: var(--side); overflow-x: auto; scrollbar-width: none; }
 }

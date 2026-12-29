@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { deleteEvents, fillQueue, newEvent, removeLater, sellSeat, takeSeat } from "./database";
+import { adminCookies, type Cookies } from "./adminSession";
+import { addShowtime, deleteEvents, endYesterday, fillQueue, newEvent, removeLater, sellSeat, startAtNoon, takeSeat } from "./database";
 
+let cookies: Cookies;
+test.beforeAll(async ({ playwright, baseURL }) => {
+  cookies = await adminCookies(playwright.request, baseURL);
+});
 test.afterEach(deleteEvents);
 
 /** Signs in with the local password from deploy/compose.yaml. */
@@ -20,6 +25,7 @@ test("an admin creates an event, and a faster rate shortens the line within 5 se
   await expect(page.getByRole("alert")).toHaveText("That username or password is wrong.");
   await signIn(page);
 
+  await page.getByRole("link", { name: "New event" }).click();
   await page.getByLabel("Event name").fill("Admin test");
   await page.getByLabel("Venue", { exact: true }).fill(`Small Hall ${crypto.randomUUID()}`);
   await page.getByLabel("City").fill("Pune");
@@ -77,6 +83,14 @@ test("the numbers follow what is held and sold", async ({ page }) => {
   await expect(number(page, "Sold")).toHaveText("1");
   await expect(number(page, "Available")).toHaveText("8");
   await expect(number(page, "Revenue")).toHaveText("$50.00");
+  await expect(page.getByText("$50, 1 of 10 sold")).toBeVisible();
+
+  await page.getByRole("button", { name: "Let nobody in" }).click();
+  await expect(page.getByText("Nobody is let in now.")).toBeVisible();
+  await expect(number(page, "Let in per minute")).toHaveText("0");
+  // The old rate is still in the field.
+  await page.getByRole("button", { name: "Change rate" }).click();
+  await expect(number(page, "Let in per minute")).toHaveText("6,000");
 
   await page.reload();
   await expect(number(page, "Sold")).toHaveText("1"); // still signed in
@@ -87,8 +101,8 @@ test("the numbers follow what is held and sold", async ({ page }) => {
 });
 
 test("an event is created once, even if the first answer is lost", async ({ page }) => {
-  await page.goto("/admin");
-  await signIn(page);
+  await page.context().addCookies(cookies);
+  await page.goto("/admin/new");
   const name = `Once ${crypto.randomUUID()}`;
   await page.getByLabel("Event name").fill(name);
   await page.getByLabel("Venue", { exact: true }).fill(`Hall ${crypto.randomUUID()}`);
@@ -108,9 +122,57 @@ test("an event is created once, even if the first answer is lost", async ({ page
   await expect(page.getByRole("link", { name })).toHaveCount(1);
 });
 
-test("the form keeps what was typed when the server refuses it", async ({ page }) => {
+test("the list has the times of a show together, finds it, and keeps what is over apart", async ({ page, request }) => {
+  const eventId = newEvent(300);
+  startAtNoon(eventId);
+  addShowtime(eventId, 3, `Annex ${crypto.randomUUID()}`);
+  const pastId = newEvent(300);
+  endYesterday(pastId);
+  const nameOf = async (id: string) => (await (await request.get(`/api/events/${id}`)).json()).name as string;
+  const [name, past] = [await nameOf(eventId), await nameOf(pastId)];
+
+  await page.context().addCookies(cookies);
   await page.goto("/admin");
-  await signIn(page);
+  const show = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name }) });
+  await expect(show.getByRole("link")).toHaveText([/12:00.PM/, /3:00.PM.*Annex/]);
+  await expect(page.getByRole("heading", { name: past })).toHaveCount(0);
+
+  await page.getByLabel("Search events").fill(`${name} annex`);
+  await expect(page.getByText("1 event.")).toBeVisible();
+  await expect(show.getByRole("link")).toHaveCount(1);
+  await page.getByLabel("Search events").fill(past);
+  await expect(page.getByText("No event fits this search.")).toBeVisible();
+  await page.getByRole("button", { name: "Over" }).click();
+  await expect(page.getByRole("heading", { name: past })).toBeVisible();
+
+  // Not only at the desk. Here because the phone project skips the admin tests.
+  await page.setViewportSize({ width: 390, height: 800 });
+  for (const path of ["/admin", "/admin/new", `/admin/events/${eventId}`]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
+  }
+});
+
+test("another showtime of a known title asks only for what is new", async ({ page, request }) => {
+  const eventId = newEvent(300);
+  const { name, venue, city } = await (await request.get(`/api/events/${eventId}`)).json();
+  await page.context().addCookies(cookies);
+  await page.goto("/admin/new");
+  await expect(page.getByLabel("Description")).toBeVisible();
+  await page.getByLabel("Event name").fill(name.toUpperCase());
+  await expect(page.getByText(`This adds a showtime to ${name}.`)).toBeVisible();
+  await expect(page.getByLabel("Description")).toHaveCount(0);
+  await page.getByLabel("Venue", { exact: true }).fill(venue);
+  await expect(page.getByLabel("City")).toHaveValue(city);
+  await expect(page.getByLabel("Address of the venue")).toHaveCount(0);
+  await page.getByLabel("Category").selectOption("comedy"); // so it is another title
+  await expect(page.getByLabel("Description")).toBeVisible();
+});
+
+test("the form keeps what was typed when the server refuses it", async ({ page }) => {
+  await page.context().addCookies(cookies);
+  await page.goto("/admin/new");
   await page.getByLabel("Event name").fill("Wrong order");
   await page.getByLabel("Venue", { exact: true }).fill(`Hall ${crypto.randomUUID()}`);
   await page.getByLabel("City").fill("Pune");

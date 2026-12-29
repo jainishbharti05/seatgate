@@ -1,0 +1,2 @@
+.room { display: grid; gap: 20px; }
+.room > p { text-wrap: pretty; }

@@ -1,0 +1,17 @@
+.head { display: grid; grid-template-columns: 224px minmax(0, 1fr) auto; gap: 16px 32px; align-items: center; margin: 10px 0 44px; }
+.picture { aspect-ratio: 48 / 27; }
+.about { display: grid; gap: 4px; }
+.about h1 { margin-bottom: 6px; font-size: clamp(1.75rem, 3.2vw, 2.5rem); }
+.actions { display: grid; gap: 4px; justify-items: center; }
+
+.parts { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 40px 64px; align-items: start; }
+
+@media (max-width: 1000px) {
+  .parts { grid-template-columns: minmax(0, 1fr); }
+  .head { grid-template-columns: 168px minmax(0, 1fr); margin-bottom: 32px; }
+  .actions { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 8px 24px; }
+}
+@media (max-width: 560px) {
+  .head { grid-template-columns: minmax(0, 1fr); }
+  .picture { aspect-ratio: 48 / 15; } /* or the numbers would start far down */
+}

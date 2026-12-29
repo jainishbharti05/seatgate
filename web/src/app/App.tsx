@@ -34,6 +34,7 @@ function Page({ route }: { route: Route }) {
     case "order":
       return <OrderPage orderId={route.id} />;
     case "admin":
+    case "newEvent":
     case "adminEvent":
     case "gate":
       return <AdminPage route={route} />;

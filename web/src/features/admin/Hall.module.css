@@ -1,0 +1,5 @@
+.hall { display: grid; gap: 22px; width: 100%; }
+.caption { display: flex; flex-wrap: wrap; gap: 0 16px; justify-content: space-between; margin-bottom: 8px; font-size: 0.94rem; }
+.caption b { font-weight: 600; overflow-wrap: anywhere; }
+.caption span { color: var(--quiet); }
+.seats { margin-inline: auto; }
