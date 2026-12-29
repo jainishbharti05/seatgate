@@ -46,7 +46,7 @@ export function NothingChosen({ booking, event, sections }: { booking: Booking; 
       <p>
         {booked > 0
           ? `You have ${count(booked, "seat")} for this show, so you can pick up to ${maxSeats} more on the map.`
-          : `Pick up to ${maxSeats} on the map. The small grey ones are taken.`}
+          : `Pick up to ${maxSeats} on the map. The small pale ones are taken.`}
       </p>
       <SeatFinder sections={sections} most={maxSeats} busy={booking.busy} onFind={booking.findSeats} wish={booking.wish} onWish={booking.setWish} />
     </>

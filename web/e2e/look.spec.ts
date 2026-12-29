@@ -3,7 +3,7 @@ import { deleteEvents, newEvent } from "./database";
 
 test.afterEach(deleteEvents);
 
-const WHITE = "rgb(255, 255, 255)";
+const LIGHT = "rgb(253, 244, 246)";
 const DARK = "rgb(22, 20, 27)";
 const background = (page: Page) => expect(page.locator("html"));
 
@@ -12,7 +12,7 @@ test("the page follows the computer until the visitor picks a mode, on every pag
   await page.goto("/admin");
   await background(page).toHaveCSS("background-color", DARK);
   await page.emulateMedia({ colorScheme: "light" });
-  await background(page).toHaveCSS("background-color", WHITE);
+  await background(page).toHaveCSS("background-color", LIGHT);
 
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await background(page).toHaveCSS("background-color", DARK);
@@ -29,9 +29,9 @@ test("the page follows the computer until the visitor picks a mode, on every pag
     await background(page).toHaveCSS("background-color", DARK);
   }
   await page.getByRole("button", { name: "Switch to light mode" }).click();
-  await background(page).toHaveCSS("background-color", WHITE);
+  await background(page).toHaveCSS("background-color", LIGHT);
   await page.goto("/");
-  await background(page).toHaveCSS("background-color", WHITE);
+  await background(page).toHaveCSS("background-color", LIGHT);
 });
 
 test("no page is wider than the screen", async ({ page, request }) => {

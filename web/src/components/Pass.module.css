@@ -1,11 +1,12 @@
 .pass {
+  --surface: var(--soft);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 232px;
   width: 100%;
   max-width: 760px;
   overflow: hidden;
   border-radius: 44px 44px 12px 12px;
-  background: var(--soft);
+  background: var(--surface);
 }
 .strip { grid-column: 1 / -1; padding: 26px 26px 0; }
 .picture { aspect-ratio: 60 / 14; }
