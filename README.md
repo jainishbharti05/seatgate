@@ -38,10 +38,11 @@ There is no live site, but `make up seed` starts all of it on your machine, with
 
 **[Watch the whole demo](docs/seatgate-demo.mp4)**, about 3 minutes, with captions and no sound. It goes from choosing a show to the entrance, and ends with a sale during which four parts of the system fail.
 
-| | |
+| Choosing seats | Tickets |
 | --- | --- |
-| ![Seat map with two chosen seats and the order next to it](docs/images/seats.png) Choosing seats | ![A ticket with a QR code](docs/images/tickets.png) Tickets |
-| ![Admin page of an event, with the hall, the sales and the waiting room](docs/images/admin.png) Admin page of an event | ![The gate shows a large green panel: let in](docs/images/gate.png) The gate |
+| ![Seat map with two chosen seats and the order next to it](docs/images/seats.png) | ![A ticket with a QR code](docs/images/tickets.png) |
+| **Admin page of an event** | **The gate** |
+| ![Admin page of an event, with the hall, the sales and the waiting room](docs/images/admin.png) | ![The gate shows a large green panel: let in](docs/images/gate.png) |
 
 ## Results
 
