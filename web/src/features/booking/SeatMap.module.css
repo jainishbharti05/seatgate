@@ -1,4 +1,4 @@
-.hall { padding-bottom: 14px; overflow-x: auto; container-type: inline-size; }
+.hall { padding-bottom: 14px; overflow-x: auto; container-type: inline-size; background: var(--bg); }
 .plan {
   --gap: clamp(3px, 0.6cqi, 7px);
   /* As large as the longest row allows, and still easy to hit with a finger. */

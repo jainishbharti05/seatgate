@@ -23,7 +23,7 @@ const look = (ink: string, quiet: string, alert: string, background: string): Ap
   },
 });
 const APPEARANCE = {
-  light: look("#1d1a26", "#625d70", "#b3203a", "#ffffff"),
+  light: look("#1d1a26", "#5d5668", "#b3203a", "#fdf4f6"),
   dark: look("#f3f0f7", "#aea8bb", "#ff9aa9", "#16141b"),
 };
 

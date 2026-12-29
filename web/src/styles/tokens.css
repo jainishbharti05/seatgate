@@ -6,11 +6,14 @@
   /* light-dark() takes the first colour in light mode. The computer decides,
      until the visitor picks one, see theme/theme.ts. */
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #16141b);
+  --bg: light-dark(#fdf4f6, #16141b);
   --ink: light-dark(#1d1a26, #f3f0f7);
-  --quiet: light-dark(#625d70, #aea8bb);
-  --empty: light-dark(#e6e4eb, #34303e); /* a seat that nobody can take */
-  --soft: light-dark(#f5f4f7, #201d27); /* fields and panels */
+  --quiet: light-dark(#5d5668, #aea8bb);
+  --empty: light-dark(#ecd8de, #3f3a4c); /* a seat that nobody can take */
+  --soft: light-dark(#ffffff, #282432); /* fields and panels */
+  --edge: light-dark(#ecd8de, transparent); /* around fields, which are nearly as light as the page */
+  --rows: light-dark(#f8e2e8, #221f2a); /* the seats behind the page, see base.css */
+  --surface: var(--bg); /* what is right behind an element: the page, or the panel that it is in */
   --alert: light-dark(#b3203a, #ff9aa9);
   --on-lit: light-dark(#ffffff, #16141b);
   --go: #12715b; /* let in at the gate, the same in both modes */

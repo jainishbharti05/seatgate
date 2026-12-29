@@ -6,7 +6,7 @@ import { browserStorage } from "../lib/storage";
 export type Theme = "light" | "dark";
 
 const KEY = "seatgate-theme";
-const PAPER: Record<Theme, string> = { light: "#ffffff", dark: "#16141b" }; // --bg in styles/tokens.css
+const PAPER: Record<Theme, string> = { light: "#fdf4f6", dark: "#16141b" }; // --bg in styles/tokens.css
 
 const system = matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
